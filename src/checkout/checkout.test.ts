@@ -39,7 +39,7 @@ describe("update", () => {
   it("mounts card fields, then collects and submits them for the current step", () => {
     const [loading, mount] = update({ status: "idle", fields: {} }, { type: "received", payment: collect });
     expect(loading.status).toBe("loading");
-    expect(mount).toEqual([{ type: "mount", data: { token: "t" } }]);
+    expect(mount).toEqual([{ type: "mount", gateway: "fake", data: { token: "t" } }]);
     const [ready] = update(loading, { type: "mounted" });
     const [submitting, effects] = update(ready, { type: "pay" });
     expect([submitting.status, effects]).toEqual(["submitting", [{ type: "collect" }]]);
@@ -133,6 +133,18 @@ describe("createCheckout", () => {
     ]);
     expect(frames).toEqual(["render", "clear", "clear"]);
     expect(checkout.getSnapshot()).toMatchObject({ status: "succeeded", fields: {} });
+  });
+
+  it("fails instead of mounting card fields for another gateway", async () => {
+    const checkout = createCheckout({
+      driver: { gateway: "mpgs", mount: async () => {}, collect: async () => ({}) },
+      submit: async () => base,
+      refresh: async () => base,
+      frames: { render: () => {}, clear: () => {} },
+    });
+    checkout.start(collect);
+    await settled();
+    expect(checkout.getSnapshot()).toMatchObject({ status: "failed", error: expect.stringContaining("mpgs") });
   });
 });
 

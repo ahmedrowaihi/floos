@@ -39,7 +39,7 @@ export type CheckoutEvent =
   | FieldEvent;
 
 export type CheckoutEffect =
-  | { type: "mount"; data: Record<string, string> }
+  | { type: "mount"; gateway: string; data: Record<string, string> }
   | { type: "collect" }
   | { type: "submit"; input: AdvanceInput }
   | { type: "frame"; action: FrameAction }
@@ -103,7 +103,10 @@ function receive(state: CheckoutState, payment: ClientPayment): [CheckoutState, 
     return [{ status: "authenticating", payment, fields, brand }, [{ type: "clear" }, { type: "refresh" }]];
   }
   if (payment.action.type === "collect_card") {
-    return [{ status: "loading", payment, error, fields: {} }, [{ type: "mount", data: payment.action.data }]];
+    return [
+      { status: "loading", payment, error, fields: {} },
+      [{ type: "mount", gateway: payment.action.gateway, data: payment.action.data }],
+    ];
   }
   return [
     { status: payment.action.visible ? "challenge" : "authenticating", payment, fields, brand },
@@ -192,7 +195,15 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   function run(effect: CheckoutEffect): void {
     switch (effect.type) {
       case "mount":
-        return attempt(async () => (await options.driver.mount(effect.data, dispatch), { type: "mounted" }));
+        return attempt(async () => {
+          if (effect.gateway !== options.driver.gateway) {
+            throw new Error(
+              `The payment uses ${effect.gateway}, but the card fields are for ${options.driver.gateway}`,
+            );
+          }
+          await options.driver.mount(effect.data, dispatch);
+          return { type: "mounted" };
+        });
       case "collect":
         return attempt(
           async () => ({
