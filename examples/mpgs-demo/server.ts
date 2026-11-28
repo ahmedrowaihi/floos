@@ -70,4 +70,4 @@ createServer((req, res) =>
     const status = error instanceof FloosError && error.code !== "gateway_error" ? 409 : 500;
     send(res, status, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
   }),
-).listen(port, () => console.log(`floos MPGS demo on ${publicUrl}`));
+).listen(port, env.HOST ?? "127.0.0.1", () => console.log(`floos MPGS demo on ${publicUrl}`));

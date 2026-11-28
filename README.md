@@ -88,6 +88,8 @@ checkout.start(await fetch("/pay", { method: "POST" }).then((r) => r.json()));
 payButton.onclick = () => checkout.pay();
 ```
 
+The browser modules target Baseline 2024 (Chrome 119, Firefox 121, Safari 17.4 and later).
+
 In React, read it with `useSyncExternalStore(checkout.subscribe, checkout.getSnapshot)`; any framework with subscriptions works the same way.
 
 Statuses: `idle` → `loading` → `ready` → `submitting` → `authenticating` / `challenge` → `succeeded` or `failed`.
