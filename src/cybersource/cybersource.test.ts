@@ -241,6 +241,23 @@ describe("cybersource", () => {
     expect(await payments.get(id)).toMatchObject({ status: "authorized" });
   });
 
+  it("keeps an interrupted capture unresolved instead of trusting the authorization", async () => {
+    const { payments } = setup((req) => {
+      if (req.path === "/pts/v2/payments") return authorized;
+      if (req.path === "/pts/v2/payments/csid-1/captures") throw new Error("socket hang up");
+      if (req.path === "/tss/v2/transactions/csid-1")
+        return { body: { applicationInformation: { reasonCode: "100" } } };
+      return undefined;
+    });
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
+    await step(payments, id, { transientToken: "tt-1" });
+    await step(payments, id);
+    await expect(payments.capture(id)).rejects.toMatchObject({ code: "gateway_error" });
+    const unknown = { status: "processing", pending: { operation: "capture" }, failure: { code: "status_unknown" } };
+    expect(await payments.sync(id)).toMatchObject(unknown);
+    expect(await payments.sync(id)).toMatchObject(unknown);
+  });
+
   it("requires a transient token from the card fields", async () => {
     const { payments } = setup(() => undefined);
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });

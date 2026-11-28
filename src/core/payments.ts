@@ -206,7 +206,8 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
       const payment = await load(id);
       if (inFlight(payment)) throw new FloosError("conflict", `A ${payment.pending!.operation} is still in progress`);
       const step = await gateway.retrieve(payment);
-      return save(payment, applyStep(payment, step), step.exchanges);
+      const unresolved = step.status === "processing" ? { pending: payment.pending } : {};
+      return save(payment, { ...applyStep(payment, step), ...unresolved }, step.exchanges);
     },
   };
 }
