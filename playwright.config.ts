@@ -12,6 +12,11 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: devices["Desktop Chrome"] }],
   webServer: process.env.MPGS_TEST_MERCHANT_ID
-    ? { command: "pnpm build && node examples/mpgs-demo/server.ts", port, reuseExistingServer: !process.env.CI, stdout: "pipe" }
+    ? {
+        command: "pnpm build && node examples/mpgs-demo/server.ts",
+        port,
+        reuseExistingServer: !process.env.CI,
+        stdout: "pipe",
+      }
     : undefined,
 });
