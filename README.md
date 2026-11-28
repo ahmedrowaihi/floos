@@ -94,7 +94,7 @@ Statuses: `idle` → `loading` → `ready` → `submitting` → `authenticating`
 
 The checkout's behaviour is one pure function, `update(state, event) → [state, effects]`, exported for tests and custom runners. `createCheckout` runs its effects: mounting fields, rendering frames, calling `submit` and `refresh`.
 
-For Cybersource (experimental), use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre. If you have a Cybersource test account, `node scripts/cybersource-sandbox.ts` (with `CYBERSOURCE_MERCHANT_ID`, `CYBERSOURCE_KEY_ID` and `CYBERSOURCE_SHARED_SECRET` set) checks request signing against it.
+For Cybersource (experimental), use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre. If you have a Cybersource test account, `node scripts/cybersource-sandbox.ts` (Node 22.18+, which runs TypeScript directly; with `CYBERSOURCE_MERCHANT_ID`, `CYBERSOURCE_KEY_ID` and `CYBERSOURCE_SHARED_SECRET` set) checks request signing against it.
 
 ## Storage
 
