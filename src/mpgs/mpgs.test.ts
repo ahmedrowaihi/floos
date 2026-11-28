@@ -222,6 +222,17 @@ describe("mpgs", () => {
 });
 
 describe("mpgs recovery", () => {
+  it("keeps a refund pending when MPGS doesn't say whether it went through", async () => {
+    const { payments } = setup((req) => (req.path === tx("refund-1") ? { body: null } : frictionless(req)));
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
+    await step(payments, id, {});
+    await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
+    expect(await payments.get(id)).toMatchObject({
+      status: "processing",
+      pending: { operation: "refund", amount: 4000 },
+    });
+  });
+
   it("syncs a refund whose response was lost instead of reopening it", async () => {
     let refunded = false;
     const { fetch, payments } = setup((req) => {

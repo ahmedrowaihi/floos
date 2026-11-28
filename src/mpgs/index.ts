@@ -192,6 +192,10 @@ export function mpgs(options: MpgsOptions): Gateway {
     });
     const result = readResult(res.body);
     const ok = result.result === "SUCCESS";
+    if (!ok && result.result !== "FAILURE" && result.result !== "ERROR") {
+      // PENDING, UNKNOWN or no answer: the bank may have done it, so `sync` must read the order.
+      throw new FloosError("gateway_error", `MPGS ${operation} result is unknown`, res.body);
+    }
     return {
       ok,
       state: { followOns },
