@@ -15,8 +15,8 @@ export interface CybersourceOptions extends CybersourceCredentials {
   /** Your page that answers the bank's 3-D Secure step-up with `returnPage()`. */
   returnUrl: string;
   /** Origins allowed to host the card fields, e.g. `["https://shop.example"]`. */
-  targetOrigins: string[];
-  allowedCardNetworks?: string[];
+  targetOrigins: Array<string>;
+  allowedCardNetworks?: Array<string>;
   fetch?: typeof fetch;
 }
 
@@ -79,7 +79,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
     currency: payment.currency,
   });
 
-  function authorizationStep(payment: Payment, body: CybersourceResponse, exchanges: Exchange[]): Step {
+  function authorizationStep(payment: Payment, body: CybersourceResponse, exchanges: Array<Exchange>): Step {
     const auth = body.consumerAuthenticationInformation ?? {};
     switch (body.status) {
       case "AUTHORIZED":
@@ -111,7 +111,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
     }
   }
 
-  async function authorize(payment: Payment, actionList: string[], extra: Record<string, unknown>): Promise<Step> {
+  async function authorize(payment: Payment, actionList: Array<string>, extra: Record<string, unknown>): Promise<Step> {
     const res = await call("authorize", "POST", "/pts/v2/payments", {
       clientReferenceInformation: reference(payment),
       processingInformation: { capture: payment.capture === "auto", actionList },
@@ -123,7 +123,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
   }
 
   async function setupAuthentication(payment: Payment, input: Record<string, unknown>): Promise<Step> {
-    if (typeof input.transientToken !== "string") throw new FloosError("invalid_input", "transientToken is required");
+    if (typeof input.transientToken !== "string") {
+      throw new FloosError("invalid_input", "transientToken is required");
+    }
     const res = await call("setup_authentication", "POST", "/risk/v1/authentication-setups", {
       clientReferenceInformation: reference(payment),
       tokenInformation: { transientToken: input.transientToken },
@@ -138,7 +140,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
         stage: "device",
         transientToken: input.transientToken,
         referenceId: auth.referenceId,
-        browser: (input.browser ?? {}) as Record<string, unknown>,
+        browser: input.browser ?? {},
       },
       action: {
         type: "frame",
@@ -190,7 +192,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
 
     advance(payment, input, context) {
       const state = stateOf(payment);
-      if (state.stage === "card") return setupAuthentication(payment, input);
+      if (state.stage === "card") {
+        return setupAuthentication(payment, input);
+      }
       if (state.stage === "device") {
         return authorize(payment, ["CONSUMER_AUTHENTICATION"], {
           consumerAuthenticationInformation: {
@@ -250,7 +254,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
      */
     async retrieve(payment) {
       const { paymentId } = stateOf(payment);
-      if (payment.status === "requires_action") return { status: "requires_action", action: payment.action };
+      if (payment.status === "requires_action") {
+        return { status: "requires_action", action: payment.action };
+      }
       if (!paymentId || (payment.pending && payment.pending.operation !== "advance")) {
         return {
           status: payment.status,
@@ -258,10 +264,13 @@ export function cybersource(options: CybersourceOptions): Gateway {
         };
       }
       const res = await call("retrieve", "GET", `/tss/v2/transactions/${paymentId}`);
-      if (res.status >= 400) throw new FloosError("gateway_error", "Cybersource transaction lookup failed", res.body);
+      if (res.status >= 400) {
+        throw new FloosError("gateway_error", "Cybersource transaction lookup failed", res.body);
+      }
       const reasonCode = String(res.body.applicationInformation?.reasonCode);
-      if (reasonCode !== "100")
+      if (reasonCode !== "100") {
         return { status: "failed", failure: { code: `reason_${reasonCode}` }, exchanges: [res.exchange] };
+      }
       return {
         ...(payment.status === "processing" ? approved(payment) : { status: payment.status }),
         exchanges: [res.exchange],

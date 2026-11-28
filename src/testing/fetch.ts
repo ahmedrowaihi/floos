@@ -8,8 +8,8 @@ export interface RecordedRequest {
 export type Route = (request: RecordedRequest) => { status?: number; body: unknown } | undefined;
 
 /** A `fetch` that answers from `route` and records every request, for gateway tests without a network. */
-export function mockFetch(route: Route): typeof fetch & { requests: RecordedRequest[] } {
-  const requests: RecordedRequest[] = [];
+export function mockFetch(route: Route): typeof fetch & { requests: Array<RecordedRequest> } {
+  const requests: Array<RecordedRequest> = [];
   const fetcher = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     const request: RecordedRequest = {
@@ -20,7 +20,9 @@ export function mockFetch(route: Route): typeof fetch & { requests: RecordedRequ
     };
     requests.push(request);
     const answer = route(request);
-    if (!answer) return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
+    if (!answer) {
+      return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
+    }
     const body = typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
     return new Response(body, { status: answer.status ?? 200 });
   };

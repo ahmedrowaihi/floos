@@ -10,11 +10,15 @@ export function memoryStore(): Store & { payments: Map<string, Payment> } {
       return payment && structuredClone(payment);
     },
     async insert(payment) {
-      if (payments.has(payment.id)) throw new Error(`Payment ${payment.id} already exists`);
+      if (payments.has(payment.id)) {
+        throw new Error(`Payment ${payment.id} already exists`);
+      }
       payments.set(payment.id, structuredClone(payment));
     },
     async update(payment, expectedVersion) {
-      if (payments.get(payment.id)?.version !== expectedVersion) return false;
+      if (payments.get(payment.id)?.version !== expectedVersion) {
+        return false;
+      }
       payments.set(payment.id, structuredClone(payment));
       return true;
     },
@@ -28,8 +32,8 @@ export interface FakeGatewayOptions {
 }
 
 /** A gateway that never leaves the process: collect card, then approve or decline. */
-export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls: string[] } {
-  const calls: string[] = [];
+export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls: Array<string> } {
+  const calls: Array<string> = [];
   const approve = (payment: Payment): Step =>
     payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
   return {
@@ -44,7 +48,9 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
     },
     async advance(payment, input) {
       calls.push("advance");
-      if (options.advance) return options.advance(payment, input);
+      if (options.advance) {
+        return options.advance(payment, input);
+      }
       return input.decline ? { status: "failed", failure: { code: "declined" } } : approve(payment);
     },
     async capture(payment, amount) {

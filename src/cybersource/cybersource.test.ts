@@ -73,7 +73,9 @@ describe("cybersource", () => {
 
   function setup(payments: Route) {
     const fetch = mockFetch((req) => {
-      if (req.path === "/microform/v2/sessions") return { status: 201, body: "header.payload.signature" };
+      if (req.path === "/microform/v2/sessions") {
+        return { status: 201, body: "header.payload.signature" };
+      }
       if (req.path === "/risk/v1/authentication-setups") {
         return {
           status: 201,
@@ -149,7 +151,9 @@ describe("cybersource", () => {
 
   it("steps up to a challenge and validates it", async () => {
     const { fetch, payments } = setup((req) => {
-      if (req.path !== "/pts/v2/payments") return undefined;
+      if (req.path !== "/pts/v2/payments") {
+        return undefined;
+      }
       if (req.body.processingInformation.actionList[0] === "CONSUMER_AUTHENTICATION") {
         return {
           status: 201,
@@ -206,22 +210,27 @@ describe("cybersource", () => {
 
   it("captures, refunds the capture and reverses authorizations", async () => {
     const { fetch, payments } = setup((req) => {
-      if (req.path === "/pts/v2/payments") return authorized;
-      if (req.path === "/pts/v2/payments/csid-1/captures")
+      if (req.path === "/pts/v2/payments") {
+        return authorized;
+      }
+      if (req.path === "/pts/v2/payments/csid-1/captures") {
         return { status: 201, body: { id: "cap-1", status: "PENDING" } };
-      if (req.path === "/pts/v2/captures/cap-1/refunds")
+      }
+      if (req.path === "/pts/v2/captures/cap-1/refunds") {
         return { status: 201, body: { id: "ref-1", status: "PENDING" } };
-      if (req.path === "/pts/v2/payments/csid-1/reversals")
+      }
+      if (req.path === "/pts/v2/payments/csid-1/reversals") {
         return { status: 201, body: { id: "rev-1", status: "REVERSED" } };
+      }
       return undefined;
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
     await step(payments, id, { transientToken: "tt-1" });
     await step(payments, id, {});
-    await payments.capture(id, 7_500);
-    expect(await payments.refund(id, 2_500)).toMatchObject({
+    await payments.capture(id, 7500);
+    expect(await payments.refund(id, 2500)).toMatchObject({
       status: "partially_refunded",
-      refundedAmount: 2_500,
+      refundedAmount: 2500,
     });
     expect(fetch.requests.at(-1)!.body).toMatchObject({
       orderInformation: { amountDetails: { totalAmount: "25.00" } },
@@ -230,8 +239,12 @@ describe("cybersource", () => {
 
   it("keeps an authorization when the status lookup is down", async () => {
     const { payments } = setup((req) => {
-      if (req.path === "/pts/v2/payments") return authorized;
-      if (req.path === "/tss/v2/transactions/csid-1") return { status: 503, body: {} };
+      if (req.path === "/pts/v2/payments") {
+        return authorized;
+      }
+      if (req.path === "/tss/v2/transactions/csid-1") {
+        return { status: 503, body: {} };
+      }
       return undefined;
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
@@ -243,10 +256,15 @@ describe("cybersource", () => {
 
   it("keeps an interrupted capture unresolved instead of trusting the authorization", async () => {
     const { payments } = setup((req) => {
-      if (req.path === "/pts/v2/payments") return authorized;
-      if (req.path === "/pts/v2/payments/csid-1/captures") throw new Error("socket hang up");
-      if (req.path === "/tss/v2/transactions/csid-1")
+      if (req.path === "/pts/v2/payments") {
+        return authorized;
+      }
+      if (req.path === "/pts/v2/payments/csid-1/captures") {
+        throw new Error("socket hang up");
+      }
+      if (req.path === "/tss/v2/transactions/csid-1") {
         return { body: { applicationInformation: { reasonCode: "100" } } };
+      }
       return undefined;
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });

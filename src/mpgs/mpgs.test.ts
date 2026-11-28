@@ -16,10 +16,12 @@ const order = { id, amount: 100, currency: "SAR" };
 
 function setup(transactions: Route) {
   const fetch = mockFetch((req) => {
-    if (req.method === "POST" && req.path === `${base}/session`)
+    if (req.method === "POST" && req.path === `${base}/session`) {
       return { status: 201, body: { session: { id: "SESSION1" } } };
-    if (req.method === "PUT" && req.path === `${base}/session/SESSION1`)
+    }
+    if (req.method === "PUT" && req.path === `${base}/session/SESSION1`) {
       return { body: { session: { id: "SESSION1" } } };
+    }
     return transactions(req);
   });
   const gateway = mpgs({
@@ -41,7 +43,9 @@ const available = {
 };
 const approved = { result: "SUCCESS", response: { gatewayCode: "APPROVED" }, order };
 const frictionless: Route = (req) => {
-  if (req.path === tx("auth-1") && req.body.apiOperation === "INITIATE_AUTHENTICATION") return { body: available };
+  if (req.path === tx("auth-1") && req.body.apiOperation === "INITIATE_AUTHENTICATION") {
+    return { body: available };
+  }
   if (req.path === tx("auth-1") && req.body.apiOperation === "AUTHENTICATE_PAYER") {
     return {
       body: {
@@ -51,7 +55,9 @@ const frictionless: Route = (req) => {
       },
     };
   }
-  if (req.path === tx("pay-1")) return { body: approved };
+  if (req.path === tx("pay-1")) {
+    return { body: approved };
+  }
   return undefined;
 };
 
@@ -162,8 +168,8 @@ describe("mpgs", () => {
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
     expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     expect(fetch.requests.at(-1)!.body.apiOperation).toBe("AUTHORIZE");
-    await payments.capture(id, 6_000);
-    await payments.refund(id, 1_000);
+    await payments.capture(id, 6000);
+    await payments.refund(id, 1000);
     expect(fetch.requests.at(-2)!).toMatchObject({
       path: tx("capture-1"),
       body: { apiOperation: "CAPTURE", transaction: { amount: "60.00", currency: "SAR" } },
@@ -237,15 +243,15 @@ describe("mpgs recovery", () => {
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     await step(payments, id);
-    await expect(payments.refund(id, 4_000)).rejects.toMatchObject({ code: "gateway_error" });
+    await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
     expect(await payments.get(id)).toMatchObject({
       status: "processing",
-      pending: { operation: "refund", amount: 4_000 },
+      pending: { operation: "refund", amount: 4000 },
     });
-    await expect(payments.refund(id, 4_000)).rejects.toMatchObject({ code: "invalid_state" });
+    await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "invalid_state" });
     expect(await payments.sync(id)).toMatchObject({
       status: "partially_refunded",
-      refundedAmount: 4_000,
+      refundedAmount: 4000,
       pending: undefined,
     });
     expect(fetch.requests.filter((r) => r.path === tx("refund-1"))).toHaveLength(1);

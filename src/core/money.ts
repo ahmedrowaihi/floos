@@ -41,7 +41,9 @@ export function minorUnits(currency: string): number {
 export function toDecimal(amount: number, currency: string): string {
   assertAmount(amount);
   const e = minorUnits(currency);
-  if (e === 0) return String(amount);
+  if (e === 0) {
+    return String(amount);
+  }
   const digits = String(amount).padStart(e + 1, "0");
   return `${digits.slice(0, -e)}.${digits.slice(-e)}`;
 }
@@ -50,9 +52,13 @@ export function toDecimal(amount: number, currency: string): string {
 export function fromDecimal(value: string, currency: string): number {
   const e = minorUnits(currency);
   const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
-  if (!match) throw new RangeError(`Invalid amount "${value}"`);
+  if (!match) {
+    throw new RangeError(`Invalid amount "${value}"`);
+  }
   const fraction = (match[2] ?? "").replace(/0+$/, "");
-  if (fraction.length > e) throw new RangeError(`"${value}" has more than ${e} decimals for ${currency}`);
+  if (fraction.length > e) {
+    throw new RangeError(`"${value}" has more than ${e} decimals for ${currency}`);
+  }
   return Number(match[1]) * 10 ** e + Number(fraction.padEnd(e, "0") || "0");
 }
 

@@ -39,7 +39,9 @@ export async function sendJson<T>(
 
 /** Non-JSON bodies come back as `{ raw: text }`. */
 function parseJson(text: string): unknown {
-  if (!text) return {};
+  if (!text) {
+    return {};
+  }
   try {
     return JSON.parse(text);
   } catch {

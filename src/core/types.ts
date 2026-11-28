@@ -79,7 +79,7 @@ export interface Payment {
   failure?: Failure;
   /** The gateway call in flight while `processing`; still set after a crash until `sync`. */
   pending?: { operation: Operation; amount?: number; startedAt: string };
-  exchanges: Exchange[];
+  exchanges: Array<Exchange>;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -99,14 +99,14 @@ export interface Step {
   state?: Record<string, unknown>;
   action?: NextAction;
   failure?: Failure;
-  exchanges?: Exchange[];
+  exchanges?: Array<Exchange>;
 }
 
 export interface Outcome {
   ok: boolean;
   state?: Record<string, unknown>;
   failure?: Failure;
-  exchanges?: Exchange[];
+  exchanges?: Array<Exchange>;
 }
 
 export interface Gateway {

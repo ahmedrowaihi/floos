@@ -80,16 +80,16 @@ describe("createPayments", () => {
     const { id } = await payments.create({ ...order, capture: "manual" });
     expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     await expect(payments.capture(id, 20_000)).rejects.toMatchObject({ code: "invalid_input" });
-    expect(await payments.capture(id, 8_000)).toMatchObject({
+    expect(await payments.capture(id, 8000)).toMatchObject({
       status: "captured",
-      capturedAmount: 8_000,
+      capturedAmount: 8000,
     });
-    expect(await payments.refund(id, 3_000)).toMatchObject({
+    expect(await payments.refund(id, 3000)).toMatchObject({
       status: "partially_refunded",
-      refundedAmount: 3_000,
+      refundedAmount: 3000,
     });
-    await expect(payments.refund(id, 6_000)).rejects.toMatchObject({ code: "invalid_input" });
-    expect(await payments.refund(id)).toMatchObject({ status: "refunded", refundedAmount: 8_000 });
+    await expect(payments.refund(id, 6000)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await payments.refund(id)).toMatchObject({ status: "refunded", refundedAmount: 8000 });
   });
 
   it("records a full capture when the gateway doesn't send an amount", async () => {

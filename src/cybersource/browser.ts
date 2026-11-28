@@ -33,7 +33,9 @@ function decodeContext(captureContext: string): {
   const payload = captureContext.split(".")[1] ?? "";
   const json = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
   const data = json.ctx?.[0]?.data;
-  if (!data?.clientLibrary) throw new Error("Capture context has no client library");
+  if (!data?.clientLibrary) {
+    throw new Error("Capture context has no client library");
+  }
   return data;
 }
 
@@ -54,7 +56,9 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
     },
 
     async collect() {
-      if (!microform) throw new Error("Card fields are not mounted");
+      if (!microform) {
+        throw new Error("Card fields are not mounted");
+      }
       const { month, year } = options.expiry();
       const form = microform;
       const transientToken = await new Promise<string>((resolve, reject) => {

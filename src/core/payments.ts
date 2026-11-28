@@ -63,11 +63,13 @@ const IN_FLIGHT_LEASE_MS = REQUEST_TIMEOUT_MS * 4;
 export function createPayments({ gateway, store, createId = defaultId }: PaymentsOptions): Payments {
   async function load(id: string): Promise<Payment> {
     const payment = await store.get(id);
-    if (!payment) throw new FloosError("not_found", `Payment ${id} not found`);
+    if (!payment) {
+      throw new FloosError("not_found", `Payment ${id} not found`);
+    }
     return payment;
   }
 
-  async function save(payment: Payment, changes: Partial<Payment>, exchanges: Exchange[] = []): Promise<Payment> {
+  async function save(payment: Payment, changes: Partial<Payment>, exchanges: Array<Exchange> = []): Promise<Payment> {
     const next: Payment = {
       ...payment,
       ...changes,
@@ -109,7 +111,7 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
     return save(claimed, applyStep(claimed, step), step.exchanges);
   }
 
-  function expectStatus(payment: Payment, allowed: PaymentStatus[], operation: string): void {
+  function expectStatus(payment: Payment, allowed: Array<PaymentStatus>, operation: string): void {
     if (!allowed.includes(payment.status)) {
       throw new FloosError("invalid_state", `Cannot ${operation} a payment that is ${payment.status}`);
     }
@@ -117,8 +119,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
 
   function expectAmount(amount: number, max: number, operation: string): void {
     assertAmount(amount);
-    if (amount === 0 || amount > max)
+    if (amount === 0 || amount > max) {
       throw new FloosError("invalid_input", `${operation} amount must be between 1 and ${max}`);
+    }
   }
 
   return {
@@ -161,7 +164,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
     async advance(id, input, context = {}) {
       const payment = await load(id);
       expectStatus(payment, ["requires_action"], "advance");
-      if (input.step !== payment.version) throw new FloosError("conflict", `Step ${input.step} was already answered`);
+      if (input.step !== payment.version) {
+        throw new FloosError("conflict", `Step ${input.step} was already answered`);
+      }
       return transact(payment, { operation: "advance" }, (claimed) =>
         gateway.advance(claimed, input.data ?? {}, context),
       );
@@ -205,7 +210,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
 
     async sync(id) {
       const payment = await load(id);
-      if (inFlight(payment)) throw new FloosError("conflict", `A ${payment.pending!.operation} is still in progress`);
+      if (inFlight(payment)) {
+        throw new FloosError("conflict", `A ${payment.pending!.operation} is still in progress`);
+      }
       const step = await gateway.retrieve(payment);
       const unresolved = step.status === "processing" ? { pending: payment.pending } : {};
       return save(payment, { ...applyStep(payment, step), ...unresolved }, step.exchanges);
@@ -215,7 +222,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
 
 /** A claimed call that hasn't failed and isn't older than the lease is assumed to still be running. */
 function inFlight(payment: Payment): boolean {
-  if (payment.status !== "processing" || !payment.pending || payment.failure) return false;
+  if (payment.status !== "processing" || !payment.pending || payment.failure) {
+    return false;
+  }
   return Date.now() - Date.parse(payment.pending.startedAt) < IN_FLIGHT_LEASE_MS;
 }
 

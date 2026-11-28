@@ -44,6 +44,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/core": "0.18.5",
+    "@cloudflare/oxlint-config": "0.2.0",
     "@playwright/test": "^1.65.1",
     "publint": "0.3.25",
     "typescript": "7.0.2",

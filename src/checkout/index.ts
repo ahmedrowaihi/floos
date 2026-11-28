@@ -42,7 +42,7 @@ export type CheckoutEffect =
 const finished = new Set(["authorized", "captured", "partially_refunded", "refunded", "voided"]);
 
 /** The checkout's whole behaviour as a pure function: the next state and the effects to run. */
-export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutState, CheckoutEffect[]] {
+export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutState, Array<CheckoutEffect>] {
   switch (event.type) {
     case "received":
       return receive(event.payment);
@@ -71,10 +71,14 @@ export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutSta
   }
 }
 
-function receive(payment: ClientPayment): [CheckoutState, CheckoutEffect[]] {
+function receive(payment: ClientPayment): [CheckoutState, Array<CheckoutEffect>] {
   const error = payment.failure?.message ?? payment.failure?.code;
-  if (finished.has(payment.status)) return [{ status: "succeeded", payment }, [{ type: "clear" }]];
-  if (payment.status === "failed") return [{ status: "failed", payment, error }, [{ type: "clear" }]];
+  if (finished.has(payment.status)) {
+    return [{ status: "succeeded", payment }, [{ type: "clear" }]];
+  }
+  if (payment.status === "failed") {
+    return [{ status: "failed", payment, error }, [{ type: "clear" }]];
+  }
   if (payment.status === "processing" || !payment.action) {
     return [{ status: "authenticating", payment }, [{ type: "clear" }, { type: "refresh" }]];
   }
@@ -124,8 +128,12 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   function dispatch(event: CheckoutEvent): void {
     const [next, effects] = update(state, event);
     state = next;
-    for (const listener of listeners) listener();
-    for (const effect of effects) run(effect);
+    for (const listener of listeners) {
+      listener();
+    }
+    for (const effect of effects) {
+      run(effect);
+    }
   }
 
   function attempt(
@@ -162,17 +170,22 @@ export function createCheckout(options: CheckoutOptions): Checkout {
         frames.render(effect.action);
         return resume(effect.action.resume);
       case "clear":
-        for (const stop of stops) stop();
+        for (const stop of stops) {
+          stop();
+        }
         return frames.clear();
     }
   }
 
   function resume(when: FrameAction["resume"]): void {
-    if (when === "now") return dispatch({ type: "resumed", data: {} });
+    if (when === "now") {
+      return dispatch({ type: "resumed", data: {} });
+    }
     if (when === "return") {
       return listen((event) => {
-        if (event.origin === location.origin && event.data?.floos === "return")
+        if (event.origin === location.origin && event.data?.floos === "return") {
           dispatch({ type: "resumed", data: event.data.fields ?? {} });
+        }
       });
     }
     const done = () => dispatch({ type: "resumed", data: {} });
@@ -207,7 +220,9 @@ export function createCheckout(options: CheckoutOptions): Checkout {
 }
 
 function browserInfo(): Record<string, unknown> {
-  if (typeof screen === "undefined") return {};
+  if (typeof screen === "undefined") {
+    return {};
+  }
   return {
     colorDepth: screen.colorDepth,
     screenHeight: screen.height,

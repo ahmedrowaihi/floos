@@ -96,8 +96,8 @@ describe("createCheckout", () => {
       action: { type: "frame", visible: false, content: { html: "<p>" }, resume: "now" },
     };
     const responses = [hidden, { ...base, status: "captured" as const }];
-    const inputs: unknown[] = [];
-    const frames: string[] = [];
+    const inputs: Array<unknown> = [];
+    const frames: Array<string> = [];
     const checkout = createCheckout({
       driver: { gateway: "fake", mount: async () => {}, collect: async () => ({ card: "tok" }) },
       submit: async (input) => (inputs.push(input), responses.shift()!),
