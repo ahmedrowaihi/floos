@@ -2,7 +2,25 @@
   "name": "floos",
   "version": "0.1.0-alpha.0",
   "description": "Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).",
+  "keywords": [
+    "3d-secure",
+    "card-payments",
+    "cybersource",
+    "mastercard",
+    "mpgs",
+    "payment-gateway",
+    "payments",
+    "saudi-arabia",
+    "typescript"
+  ],
+  "homepage": "https://github.com/ahmedrowaihi/floos#readme",
+  "bugs": "https://github.com/ahmedrowaihi/floos/issues",
   "license": "MIT",
+  "author": "Ahmed Rowaihi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmedrowaihi/floos.git"
+  },
   "files": [
     "dist"
   ],

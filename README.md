@@ -133,6 +133,24 @@ app.post("/webhooks/mpgs", async (c) => {
 
 `floos/testing` has `memoryStore()`, `fakeGateway()` and `mockFetch()` for tests without a network.
 
+## Trying it against MPGS
+
+`examples/mpgs-demo` is a small checkout page and server built on floos, and `e2e/mpgs.spec.ts` drives it in a browser: it pays with Mastercard's test card `5123450000000008` and completes the ACS Emulator challenge. It needs a `TEST` merchant profile from your bank:
+
+```sh
+export MPGS_TEST_BASE_URL=https://your-bank.gateway.mastercard.com
+export MPGS_TEST_MERCHANT_ID=TEST...
+export MPGS_TEST_API_PASSWORD=...
+pnpm build && node examples/mpgs-demo/server.ts   # open http://localhost:5173
+pnpm e2e                                          # or run the browser test
+```
+
+Without these variables `pnpm e2e` skips. Set `PUBLIC_URL` if the bank must reach the 3-D Secure return page from outside your machine.
+
+## Security
+
+Card numbers and CVVs never reach your server: they are typed into iframes hosted by the gateway. Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+
 ## Development
 
 ```sh
