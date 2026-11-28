@@ -172,3 +172,5 @@ pnpm check   # format, lint, types (Vite+)
 pnpm test
 pnpm build   # also runs publint and Are The Types Wrong
 ```
+
+<sub>Inspired by [fidraq](https://github.com/ahmedrowaihi/fidraq).</sub>
