@@ -1,3 +1,5 @@
+import { readBrowser } from "../core/browser.ts";
+import type { BrowserInfo } from "../core/browser.ts";
 import { FloosError } from "../core/errors.ts";
 import { sendJson } from "../core/http.ts";
 import { field, object, oneOf, text } from "../core/json.ts";
@@ -28,7 +30,7 @@ type CybersourceState = {
   stage?: (typeof stages)[number];
   transientToken?: string;
   referenceId?: string;
-  browser: JsonObject;
+  browser: BrowserInfo;
   authenticationTransactionId?: string;
   paymentId?: string;
   captureId?: string;
@@ -96,7 +98,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
     }
     return {
       status: "requires_action",
-      state: { stage: "device", transientToken, referenceId, browser: object(input, "browser") },
+      state: { stage: "device", transientToken, referenceId, browser: readBrowser(field(input, "browser")) },
       action: {
         type: "frame",
         visible: false,
@@ -250,7 +252,7 @@ function stateOf(payment: Payment): CybersourceState {
     stage: oneOf(field(state, "stage"), stages),
     transientToken: text(state, "transientToken"),
     referenceId: text(state, "referenceId"),
-    browser: object(state, "browser"),
+    browser: readBrowser(field(state, "browser")),
     authenticationTransactionId: text(state, "authenticationTransactionId"),
     paymentId: text(state, "paymentId"),
     captureId: text(state, "captureId"),
@@ -330,7 +332,7 @@ function billTo(payment: Payment): JsonObject {
   };
 }
 
-function deviceInformation(browser: JsonObject, context: RequestContext): JsonObject {
+function deviceInformation(browser: BrowserInfo, context: RequestContext): JsonObject {
   return {
     ipAddress: context.ipAddress,
     userAgentBrowserValue: context.userAgent,

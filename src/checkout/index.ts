@@ -1,3 +1,4 @@
+import { collectBrowser } from "../core/browser.ts";
 import type { ClientPayment } from "../core/payments.ts";
 import { object, text, toJson } from "../core/json.ts";
 import type { AdvanceInput, JsonObject, NextAction } from "../core/types.ts";
@@ -196,7 +197,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
         return attempt(
           async () => ({
             type: "collected",
-            data: { ...(await options.driver.collect()), browser: browserInfo() },
+            data: { ...(await options.driver.collect()), browser: collectBrowser() },
           }),
           (error) => ({ type: "rejected", error }),
         );
@@ -265,28 +266,6 @@ export function createCheckout(options: CheckoutOptions): Checkout {
       options.driver.destroy?.();
       listeners.clear();
     },
-  };
-}
-
-/** Browser details 3-D Secure needs, sent with the card step. */
-type BrowserInfo = {
-  colorDepth?: number;
-  screenHeight?: number;
-  screenWidth?: number;
-  language?: string;
-  timeZone?: number;
-};
-
-function browserInfo(): BrowserInfo {
-  if (typeof screen === "undefined") {
-    return {};
-  }
-  return {
-    colorDepth: screen.colorDepth,
-    screenHeight: screen.height,
-    screenWidth: screen.width,
-    language: navigator.language,
-    timeZone: new Date().getTimezoneOffset(),
   };
 }
 

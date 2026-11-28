@@ -1,6 +1,8 @@
+import { readBrowser } from "../core/browser.ts";
+import type { BrowserInfo } from "../core/browser.ts";
 import { FloosError } from "../core/errors.ts";
 import { sendJson } from "../core/http.ts";
-import { field, list, num, object, oneOf, text, toJson } from "../core/json.ts";
+import { field, list, num, oneOf, text, toJson } from "../core/json.ts";
 import { fromDecimal, minorUnits, toDecimal } from "../core/money.ts";
 import { approved } from "../core/step.ts";
 import type {
@@ -35,7 +37,7 @@ type MpgsState = {
   attempt: number;
   authTransactionId?: string;
   payTransactionId?: string;
-  browser: JsonObject;
+  browser: BrowserInfo;
 };
 
 /** The fields floos reads from an MPGS transaction or authentication response. */
@@ -115,7 +117,7 @@ export function mpgs(options: MpgsOptions): Gateway {
     const next = {
       attempt,
       authTransactionId,
-      browser: object(input, "browser"),
+      browser: readBrowser(field(input, "browser")),
       stage: "authenticate",
     } satisfies Partial<MpgsState>;
     if (result.redirectHtml) {
@@ -317,7 +319,7 @@ function stateOf(payment: Payment): MpgsState {
     attempt: num(state, "attempt") ?? 0,
     authTransactionId: text(state, "authTransactionId"),
     payTransactionId: text(state, "payTransactionId"),
-    browser: object(state, "browser"),
+    browser: readBrowser(field(state, "browser")),
   };
 }
 
