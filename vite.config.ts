@@ -16,7 +16,10 @@ export default defineConfig({
     publint: true,
     attw: { profile: "esm-only" },
   },
-  lint: { ignorePatterns: ["scripts/**"], options: { typeAware: true, typeCheck: true } },
+  lint: {
+    ignorePatterns: ["scripts/**", "examples/**", "e2e/**", "playwright.config.ts"],
+    options: { typeAware: true, typeCheck: true },
+  },
   fmt: { printWidth: 120, ignorePatterns: ["dist/**", "pnpm-lock.yaml"] },
   test: { include: ["src/**/*.test.ts"] },
 });

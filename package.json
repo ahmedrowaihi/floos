@@ -21,10 +21,12 @@
   "scripts": {
     "build": "vp pack",
     "check": "vp check",
-    "test": "vp test run"
+    "test": "vp test run",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "0.18.5",
+    "@playwright/test": "^1.65.1",
     "publint": "0.3.25",
     "typescript": "7.0.2",
     "vite-plus": "1.8.0"
