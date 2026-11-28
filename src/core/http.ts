@@ -5,6 +5,8 @@ export interface JsonResponse {
   status: number;
   /** The parsed body; a non-JSON body comes back as `{ raw: text }`. */
   body: Json;
+  /** The body as sent, for gateways that answer with plain text. */
+  text: string;
   exchange: Exchange;
 }
 
@@ -29,6 +31,7 @@ export async function sendJson(
   return {
     status: response.status,
     body: parsed,
+    text,
     exchange: {
       operation,
       request: init.payload,

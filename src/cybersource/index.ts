@@ -142,7 +142,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
         allowedPaymentTypes: ["CARD"],
       });
       // Cybersource returns the capture context as a bare JWT rather than JSON.
-      const captureContext = text(res.body, "raw");
+      const captureContext = res.text.trim();
       if (res.status >= 400 || !captureContext) {
         throw new FloosError("gateway_error", "Cybersource did not return a capture context", res.body);
       }
