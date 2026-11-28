@@ -203,7 +203,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
         throw new FloosError("conflict", `A ${running.operation} is still in progress`);
       }
       const step = await gateway.retrieve(payment);
-      const unresolved = step.status === "processing" ? { pending: payment.pending } : {};
+      // Still unresolved: keep the claim, and its failure, so the next sync (a webhook) isn't refused as in flight.
+      const unresolved =
+        step.status === "processing" ? { pending: payment.pending, failure: step.failure ?? payment.failure } : {};
       return save(payment, { ...applyStep(payment, step), ...unresolved }, step.exchanges);
     },
   };

@@ -246,6 +246,7 @@ describe("mpgs recovery", () => {
     await step(payments, id, {});
     await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
     expect(await payments.sync(id)).toMatchObject({ status: "processing", pending: { operation: "refund" } });
+    expect(await payments.sync(id)).toMatchObject({ status: "processing", pending: { operation: "refund" } });
     await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "invalid_state" });
   });
 
