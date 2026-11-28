@@ -115,8 +115,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
     const res = await call(operation, "POST", path, payload);
     const result = readResult(res.body);
     const ok = result.status === okStatus;
-    if (!ok && (res.status >= 500 || !result.status)) {
+    if (!ok && (res.status >= 500 || (res.status < 400 && !result.status))) {
       // No clear answer: Cybersource may have done it, so `sync` must not reopen the payment.
+      // A 4xx is a definite rejection and leaves the payment retryable.
       throw new FloosError("gateway_error", `Cybersource ${operation} result is unknown`, res.body);
     }
     return {

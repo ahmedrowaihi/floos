@@ -277,6 +277,22 @@ describe("cybersource", () => {
     expect(await payments.sync(id)).toMatchObject(unknown);
   });
 
+  it("leaves a capture retryable when Cybersource rejects the request", async () => {
+    const { payments } = setup((req) => {
+      if (req.path === "/pts/v2/payments") {
+        return authorized;
+      }
+      if (req.path === "/pts/v2/payments/csid-1/captures") {
+        return { status: 401, body: { response: { rmsg: "Authentication Failed" } } };
+      }
+      return undefined;
+    });
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
+    await step(payments, id, { transientToken: "tt-1" });
+    await step(payments, id);
+    expect(await payments.capture(id)).toMatchObject({ status: "authorized", pending: undefined });
+  });
+
   it("requires a transient token from the card fields", async () => {
     const { payments } = setup(() => undefined);
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
