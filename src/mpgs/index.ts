@@ -32,7 +32,6 @@ type MpgsState = {
   sessionId?: string;
   stage?: (typeof stages)[number];
   attempt: number;
-  followOns: number;
   authTransactionId?: string;
   payTransactionId?: string;
   browser: JsonObject;
@@ -185,8 +184,8 @@ export function mpgs(options: MpgsOptions): Gateway {
   }
 
   async function followOn(payment: Payment, operation: string, body: JsonObject): Promise<Outcome> {
-    const followOns = stateOf(payment).followOns + 1;
-    const res = await call(operation, "PUT", transaction(payment, `${operation}-${followOns}`), {
+    // The claim gives every attempt a new version, so a retry after recovery never reuses an id.
+    const res = await call(operation, "PUT", transaction(payment, `${operation}-${payment.version}`), {
       apiOperation: operation.toUpperCase(),
       ...body,
     });
@@ -198,7 +197,6 @@ export function mpgs(options: MpgsOptions): Gateway {
     }
     return {
       ok,
-      state: { followOns },
       failure: ok ? undefined : { code: failureCode(result, "failed") },
       exchanges: [res.exchange],
     };
@@ -221,7 +219,7 @@ export function mpgs(options: MpgsOptions): Gateway {
       if (update.status >= 400) {
         throw new FloosError("gateway_error", "MPGS session update failed", update.body);
       }
-      const state: MpgsState = { sessionId, stage: "card", attempt: 0, followOns: 0, browser: {} };
+      const state: MpgsState = { sessionId, stage: "card", attempt: 0, browser: {} };
       return {
         status: "requires_action",
         state,
@@ -289,6 +287,9 @@ export function mpgs(options: MpgsOptions): Gateway {
         order: { id: text(order, "id"), amount: num(order, "amount"), currency: text(order, "currency") },
       });
       const state = { payTransactionId: charge.transactionId };
+      if (transactions.some((t) => t !== charge && (t.result === "PENDING" || t.result === "UNKNOWN"))) {
+        return { status: "processing", state, exchanges };
+      }
       if (charged.status !== "captured" && charged.status !== "authorized") {
         return { ...charged, state, exchanges };
       }
@@ -313,7 +314,6 @@ function stateOf(payment: Payment): MpgsState {
     sessionId: text(state, "sessionId"),
     stage: oneOf(field(state, "stage"), stages),
     attempt: num(state, "attempt") ?? 0,
-    followOns: num(state, "followOns") ?? 0,
     authTransactionId: text(state, "authTransactionId"),
     payTransactionId: text(state, "payTransactionId"),
     browser: object(state, "browser"),

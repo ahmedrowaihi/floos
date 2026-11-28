@@ -171,18 +171,18 @@ describe("mpgs", () => {
     await payments.capture(id, 6000);
     await payments.refund(id, 1000);
     expect(fetch.requests.at(-2)!).toMatchObject({
-      path: tx("capture-1"),
+      path: expect.stringMatching(/\/transaction\/capture-\d+$/),
       body: { apiOperation: "CAPTURE", transaction: { amount: "60.00", currency: "SAR" } },
     });
     expect(fetch.requests.at(-1)!).toMatchObject({
-      path: tx("refund-2"),
+      path: expect.stringMatching(/\/transaction\/refund-\d+$/),
       body: { apiOperation: "REFUND", transaction: { amount: "10.00" } },
     });
   });
 
   it("voids an authorization by targeting the authorize transaction", async () => {
     const { fetch, payments } = setup((req) =>
-      req.path.endsWith("/void-1") ? { body: { result: "SUCCESS" } } : frictionless(req),
+      /\/void-\d+$/.test(req.path) ? { body: { result: "SUCCESS" } } : frictionless(req),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
     await step(payments, id, {});
@@ -222,8 +222,35 @@ describe("mpgs", () => {
 });
 
 describe("mpgs recovery", () => {
+  it("keeps a refund the bank still lists as pending", async () => {
+    const { payments } = setup((req) => {
+      if (isRefund(req.path)) {
+        return { body: { result: "PENDING" } };
+      }
+      if (req.method === "GET" && req.path === `${base}/order/${id}`) {
+        return {
+          body: {
+            ...order,
+            totalCapturedAmount: 100,
+            totalRefundedAmount: 0,
+            transaction: [
+              { ...approved, transaction: { id: "pay-1", type: "PAYMENT" } },
+              { result: "PENDING", transaction: { id: "refund-3", type: "REFUND" } },
+            ],
+          },
+        };
+      }
+      return frictionless(req);
+    });
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
+    await step(payments, id, {});
+    await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
+    expect(await payments.sync(id)).toMatchObject({ status: "processing", pending: { operation: "refund" } });
+    await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "invalid_state" });
+  });
+
   it("keeps a refund pending when MPGS doesn't say whether it went through", async () => {
-    const { payments } = setup((req) => (req.path === tx("refund-1") ? { body: null } : frictionless(req)));
+    const { payments } = setup((req) => (isRefund(req.path) ? { body: null } : frictionless(req)));
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     await step(payments, id, {});
     await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
@@ -236,7 +263,7 @@ describe("mpgs recovery", () => {
   it("syncs a refund whose response was lost instead of reopening it", async () => {
     let refunded = false;
     const { fetch, payments } = setup((req) => {
-      if (req.path === tx("refund-1")) {
+      if (isRefund(req.path)) {
         refunded = true;
         throw new Error("socket hang up");
       }
@@ -265,7 +292,7 @@ describe("mpgs recovery", () => {
       refundedAmount: 4000,
       pending: undefined,
     });
-    expect(fetch.requests.filter((r) => r.path === tx("refund-1"))).toHaveLength(1);
+    expect(fetch.requests.filter((r) => isRefund(r.path))).toHaveLength(1);
   });
 
   it("accepts a sync after the payment is captured", async () => {
@@ -336,4 +363,8 @@ function webhook(secret: string): Request {
     headers: { "x-notification-secret": secret, "x-notification-id": "n1" },
     body: JSON.stringify({ order: { id }, transaction: { id: "pay-1" } }),
   });
+}
+
+function isRefund(path: string): boolean {
+  return /\/transaction\/refund-\d+$/.test(path);
 }
