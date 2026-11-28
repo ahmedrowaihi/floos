@@ -2,6 +2,7 @@ import { FloosError } from "../core/errors.ts";
 import { sendJson } from "../core/http.ts";
 import { field, object, oneOf, text } from "../core/json.ts";
 import { toDecimal } from "../core/money.ts";
+import { approved } from "../core/step.ts";
 import type { Exchange, Gateway, Json, JsonObject, Outcome, Payment, RequestContext, Step } from "../core/types.ts";
 import { signRequest } from "./jwt.ts";
 import type { CybersourceCredentials } from "./jwt.ts";
@@ -300,10 +301,6 @@ function authorizationStep(payment: Payment, result: CybersourceResult, exchange
         exchanges,
       };
   }
-}
-
-function approved(payment: Payment): Step {
-  return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
 }
 
 function failureCode(result: CybersourceResult, fallback: string): string {

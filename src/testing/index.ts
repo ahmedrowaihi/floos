@@ -1,3 +1,4 @@
+import { approved } from "../core/step.ts";
 import type { Gateway, JsonObject, Outcome, Payment, Step, Store } from "../core/types.ts";
 
 /** In-memory compare-and-set store for tests and prototypes. */
@@ -49,7 +50,7 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
       if (options.advance) {
         return options.advance(payment, input);
       }
-      return input.decline ? { status: "failed", failure: { code: "declined" } } : approve(payment);
+      return input.decline ? { status: "failed", failure: { code: "declined" } } : approved(payment);
     },
     async capture(payment, amount) {
       calls.push("capture");
@@ -65,13 +66,9 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
     },
     async retrieve(payment) {
       calls.push("retrieve");
-      return payment.status === "processing" ? approve(payment) : { status: payment.status };
+      return payment.status === "processing" ? approved(payment) : { status: payment.status };
     },
   };
-}
-
-function approve(payment: Payment): Step {
-  return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
 }
 
 export { mockFetch } from "./fetch.ts";

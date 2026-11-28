@@ -2,6 +2,7 @@ import { FloosError } from "../core/errors.ts";
 import { sendJson } from "../core/http.ts";
 import { field, list, num, object, oneOf, text, toJson } from "../core/json.ts";
 import { fromDecimal, minorUnits, toDecimal } from "../core/money.ts";
+import { approved } from "../core/step.ts";
 import type {
   Exchange,
   Gateway,
@@ -377,7 +378,7 @@ function chargeStep(payment: Payment, result: MpgsResult): Step {
   if (!matchesOrder(payment, result.order)) {
     return { status: "failed", failure: { code: "order_mismatch" } };
   }
-  return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
+  return approved(payment);
 }
 
 function settledStatus(captured: number, refunded: number, voided: boolean): PaymentStatus {
