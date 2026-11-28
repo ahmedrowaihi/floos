@@ -1,6 +1,6 @@
 {
   "name": "floos",
-  "version": "0.0.0",
+  "version": "0.1.0-alpha.0",
   "description": "Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).",
   "license": "MIT",
   "files": [
