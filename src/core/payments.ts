@@ -71,13 +71,11 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
   }
 
   async function save(payment: Payment, changes: Partial<Payment>, exchanges: Array<Exchange> = []): Promise<Payment> {
-    const next: Payment = {
-      ...payment,
-      ...changes,
-      exchanges: [...payment.exchanges, ...exchanges].slice(-MAX_EXCHANGES),
+    const next: Payment = Object.assign({}, payment, changes, {
+      exchanges: payment.exchanges.concat(exchanges).slice(-MAX_EXCHANGES),
       version: payment.version + 1,
       updatedAt: new Date().toISOString(),
-    };
+    });
     if (!(await store.update(next, payment.version))) {
       throw new FloosError("conflict", `Payment ${payment.id} was changed by another request`);
     }
@@ -97,7 +95,7 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
   ): Promise<Payment> {
     const claimed = await save(payment, {
       status: "processing",
-      pending: { ...pending, startedAt: new Date().toISOString() },
+      pending: { operation: pending.operation, amount: pending.amount, startedAt: new Date().toISOString() },
       failure: undefined,
     });
     let step: Step;
@@ -180,11 +178,12 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
       const value = amount ?? refundable;
       expectAmount(value, refundable, "Refund");
       const refundedAmount = payment.refundedAmount + value;
+      let status: PaymentStatus = "partially_refunded";
+      if (refundedAmount === payment.capturedAmount) {
+        status = "refunded";
+      }
       return transact(payment, { operation: "refund", amount: value }, async (claimed) =>
-        outcomeStep(payment, await gateway.refund(claimed, value), {
-          status: refundedAmount === payment.capturedAmount ? "refunded" : "partially_refunded",
-          refundedAmount,
-        }),
+        outcomeStep(payment, await gateway.refund(claimed, value), { status, refundedAmount }),
       );
     },
 
@@ -204,9 +203,12 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
       }
       const step = await gateway.retrieve(payment);
       // Still unresolved: keep the claim, and its failure, so the next sync (a webhook) isn't refused as in flight.
-      const unresolved =
-        step.status === "processing" ? { pending: payment.pending, failure: step.failure ?? payment.failure } : {};
-      return save(payment, { ...applyStep(payment, step), ...unresolved }, step.exchanges);
+      const changes = applyStep(payment, step);
+      if (step.status === "processing") {
+        changes.pending = payment.pending;
+        changes.failure = step.failure ?? payment.failure;
+      }
+      return save(payment, changes, step.exchanges);
     },
   };
 }
@@ -229,7 +231,10 @@ function inFlight({ status, pending, failure }: Payment): Payment["pending"] {
   if (status !== "processing" || !pending || failure) {
     return undefined;
   }
-  return Date.now() - Date.parse(pending.startedAt) < IN_FLIGHT_LEASE_MS ? pending : undefined;
+  if (Date.now() - Date.parse(pending.startedAt) >= IN_FLIGHT_LEASE_MS) {
+    return undefined;
+  }
+  return pending;
 }
 
 function defaultId(): string {
@@ -237,23 +242,36 @@ function defaultId(): string {
 }
 
 function applyStep(payment: Payment, step: Step): Partial<Payment> {
-  return {
+  const changes: Partial<Payment> = {
     status: step.status,
-    state: { ...payment.state, ...step.state },
-    action: step.status === "requires_action" ? step.action : undefined,
+    state: Object.assign({}, payment.state, step.state),
+    action: undefined,
     failure: step.failure,
     pending: undefined,
-    capturedAmount:
-      step.capturedAmount ??
-      (step.status === "captured" && !payment.capturedAmount ? payment.amount : payment.capturedAmount),
+    capturedAmount: step.capturedAmount ?? payment.capturedAmount,
     refundedAmount: step.refundedAmount ?? payment.refundedAmount,
   };
+  if (step.status === "requires_action") {
+    changes.action = step.action;
+  }
+  if (step.status === "captured" && step.capturedAmount === undefined && !payment.capturedAmount) {
+    changes.capturedAmount = payment.amount;
+  }
+  return changes;
 }
 
 /** A capture, refund or void the gateway refused leaves the payment as it was, with the reason. */
 function outcomeStep(before: Payment, outcome: Outcome, success: Step): Step {
-  const base = { state: outcome.state, exchanges: outcome.exchanges };
-  return outcome.ok ? { ...success, ...base } : { status: before.status, failure: outcome.failure, ...base };
+  if (!outcome.ok) {
+    return { status: before.status, failure: outcome.failure, state: outcome.state, exchanges: outcome.exchanges };
+  }
+  return {
+    status: success.status,
+    capturedAmount: success.capturedAmount,
+    refundedAmount: success.refundedAmount,
+    state: outcome.state,
+    exchanges: outcome.exchanges,
+  };
 }
 
 export function toClient(payment: Payment): ClientPayment {

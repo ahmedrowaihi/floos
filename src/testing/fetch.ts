@@ -19,15 +19,21 @@ export function mockFetch(route: Route): typeof fetch & { requests: Array<Record
       method: init.method ?? "GET",
       path: url.pathname,
       headers: Object.fromEntries(new Headers(init.headers).entries()),
-      body: typeof init.body === "string" ? object(toJson(JSON.parse(init.body))) : {},
+      body: {},
     };
+    if (typeof init.body === "string") {
+      request.body = object(toJson(JSON.parse(init.body)));
+    }
     requests.push(request);
     const answer = route(request);
     if (!answer) {
       return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
     }
-    const body = typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
-    return new Response(body, { status: answer.status ?? 200 });
+    const status = answer.status ?? 200;
+    if (typeof answer.body === "string") {
+      return new Response(answer.body, { status });
+    }
+    return new Response(JSON.stringify(answer.body), { status });
   };
   return Object.assign(fetcher, { requests });
 }
@@ -36,5 +42,8 @@ function urlOf(input: RequestInfo | URL): string {
   if (typeof input === "string") {
     return input;
   }
-  return "href" in input ? input.href : input.url;
+  if ("href" in input) {
+    return input.href;
+  }
+  return input.url;
 }

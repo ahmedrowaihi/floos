@@ -49,8 +49,11 @@ type CybersourceResult = {
   stepUpUrl?: string;
 };
 
+const environmentHosts = { test: "apitest", production: "api" };
+const regionHosts = { global: "", sa: "sa." };
+
 export function cybersourceHost(environment: "test" | "production", region: "global" | "sa" = "global"): string {
-  return `${environment === "test" ? "apitest" : "api"}.${region === "sa" ? "sa." : ""}cybersource.com`;
+  return `${environmentHosts[environment]}.${regionHosts[region]}cybersource.com`;
 }
 
 /** @experimental Built from Cybersource's docs; not yet verified against a live sandbox. */
@@ -59,12 +62,11 @@ export function cybersource(options: CybersourceOptions): Gateway {
   const fetcher = options.fetch ?? fetch;
 
   async function call(operation: string, method: string, path: string, payload?: unknown) {
-    const token = await signRequest(options, {
-      method,
-      host,
-      path,
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    });
+    let body: string | undefined;
+    if (payload !== undefined) {
+      body = JSON.stringify(payload);
+    }
+    const token = await signRequest(options, { method, host, path, body });
     return sendJson(fetcher, operation, `https://${host}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
@@ -73,13 +75,13 @@ export function cybersource(options: CybersourceOptions): Gateway {
   }
 
   async function authorize(payment: Payment, actionList: Array<string>, extra: JsonObject): Promise<Step> {
-    const res = await call("authorize", "POST", "/pts/v2/payments", {
+    const payload: JsonObject = {
       clientReferenceInformation: reference(payment),
       processingInformation: { capture: payment.capture === "auto", actionList },
       tokenInformation: { transientTokenJwt: stateOf(payment).transientToken },
       orderInformation: { amountDetails: amountDetails(payment), billTo: billTo(payment) },
-      ...extra,
-    });
+    };
+    const res = await call("authorize", "POST", "/pts/v2/payments", Object.assign(payload, extra));
     return authorizationStep(payment, readResult(res.body), [res.exchange]);
   }
 
@@ -123,12 +125,11 @@ export function cybersource(options: CybersourceOptions): Gateway {
       // A 4xx is a definite rejection and leaves the payment retryable.
       throw new FloosError("gateway_error", `Cybersource ${operation} result is unknown`, res.body);
     }
-    return {
-      ok,
-      id: result.id,
-      failure: ok ? undefined : { code: failureCode(result, "failed") },
-      exchanges: [res.exchange],
-    };
+    const outcome: Outcome & { id?: string } = { ok, id: result.id, exchanges: [res.exchange] };
+    if (!ok) {
+      outcome.failure = { code: failureCode(result, "failed") };
+    }
+    return outcome;
   }
 
   return {
@@ -187,13 +188,18 @@ export function cybersource(options: CybersourceOptions): Gateway {
         },
         "PENDING",
       );
-      return { ...outcome, state: { captureId: outcome.id } };
+      outcome.state = { captureId: outcome.id };
+      return outcome;
     },
 
     refund(payment, value) {
       const { paymentId, captureId } = stateOf(payment);
+      let path = `/pts/v2/payments/${paymentId}/refunds`;
+      if (captureId) {
+        path = `/pts/v2/captures/${captureId}/refunds`;
+      }
       return followOn(
-        captureId ? `/pts/v2/captures/${captureId}/refunds` : `/pts/v2/payments/${paymentId}/refunds`,
+        path,
         "refund",
         {
           clientReferenceInformation: reference(payment),
@@ -238,10 +244,12 @@ export function cybersource(options: CybersourceOptions): Gateway {
       if (reasonCode !== "100") {
         return { status: "failed", failure: { code: `reason_${reasonCode}` }, exchanges: [res.exchange] };
       }
-      return {
-        ...(payment.status === "processing" ? approved(payment) : { status: payment.status }),
-        exchanges: [res.exchange],
-      };
+      if (payment.status !== "processing") {
+        return { status: payment.status, exchanges: [res.exchange] };
+      }
+      const step = approved(payment);
+      step.exchanges = [res.exchange];
+      return step;
     },
   };
 }
@@ -276,8 +284,12 @@ function readResult(body: Json | undefined): CybersourceResult {
 
 function authorizationStep(payment: Payment, result: CybersourceResult, exchanges: Array<Exchange>): Step {
   switch (result.status) {
-    case "AUTHORIZED":
-      return { ...approved(payment), state: { paymentId: result.id }, exchanges };
+    case "AUTHORIZED": {
+      const step = approved(payment);
+      step.state = { paymentId: result.id };
+      step.exchanges = exchanges;
+      return step;
+    }
     case "AUTHORIZED_PENDING_REVIEW":
       return { status: "processing", state: { paymentId: result.id }, exchanges };
     case "PENDING_AUTHENTICATION":
@@ -350,5 +362,8 @@ function deviceInformation(browser: BrowserInfo, context: RequestContext): JsonO
 
 /** Cybersource sends and expects some numbers as strings. */
 function scalar(value: Json | undefined): string | undefined {
-  return typeof value === "number" || typeof value === "string" ? String(value) : undefined;
+  if (typeof value === "number" || typeof value === "string") {
+    return String(value);
+  }
+  return undefined;
 }

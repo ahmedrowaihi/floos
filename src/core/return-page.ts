@@ -20,5 +20,8 @@ export function returnPage(fields: Record<string, FormDataEntryValue>): string {
 /** The fields a `returnPage` posted, or `undefined` for any other message. */
 export function readReturnMessage(data: unknown): JsonObject | undefined {
   const message = toJson(data);
-  return text(message, marker) === "return" ? object(message, "fields") : undefined;
+  if (text(message, marker) !== "return") {
+    return undefined;
+  }
+  return object(message, "fields");
 }

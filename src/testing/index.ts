@@ -50,7 +50,10 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
       if (options.advance) {
         return options.advance(payment, input);
       }
-      return input.decline ? { status: "failed", failure: { code: "declined" } } : approved(payment);
+      if (input.decline) {
+        return { status: "failed", failure: { code: "declined" } };
+      }
+      return approved(payment);
     },
     async capture(payment, amount) {
       calls.push("capture");
@@ -66,7 +69,10 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
     },
     async retrieve(payment) {
       calls.push("retrieve");
-      return payment.status === "processing" ? approved(payment) : { status: payment.status };
+      if (payment.status === "processing") {
+        return approved(payment);
+      }
+      return { status: payment.status };
     },
   };
 }

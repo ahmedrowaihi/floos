@@ -19,7 +19,10 @@ export async function sendJson(
   url: string,
   init: { method: string; headers: Record<string, string>; payload?: unknown },
 ): Promise<JsonResponse> {
-  const body = init.payload === undefined ? undefined : JSON.stringify(init.payload);
+  let body: string | undefined;
+  if (init.payload !== undefined) {
+    body = JSON.stringify(init.payload);
+  }
   const response = await fetcher(url, {
     method: init.method,
     headers: init.headers,

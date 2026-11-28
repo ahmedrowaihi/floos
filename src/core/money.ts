@@ -1,6 +1,6 @@
 // ISO 4217 decimals, which gateways use. Intl's CLDR data differs for some currencies (IQD: 0 instead of 3).
-const exponents = new Map<string, number>([
-  ...Object.entries({
+const exponents = new Map<string, number>(
+  Object.entries({
     BHD: 3,
     IQD: 3,
     JOD: 3,
@@ -10,27 +10,25 @@ const exponents = new Map<string, number>([
     TND: 3,
     CLF: 4,
     UYW: 4,
+    BIF: 0,
+    CLP: 0,
+    DJF: 0,
+    GNF: 0,
+    ISK: 0,
+    JPY: 0,
+    KMF: 0,
+    KRW: 0,
+    PYG: 0,
+    RWF: 0,
+    UGX: 0,
+    UYI: 0,
+    VND: 0,
+    VUV: 0,
+    XAF: 0,
+    XOF: 0,
+    XPF: 0,
   }),
-  ...[
-    "BIF",
-    "CLP",
-    "DJF",
-    "GNF",
-    "ISK",
-    "JPY",
-    "KMF",
-    "KRW",
-    "PYG",
-    "RWF",
-    "UGX",
-    "UYI",
-    "VND",
-    "VUV",
-    "XAF",
-    "XOF",
-    "XPF",
-  ].map((code): [string, number] => [code, 0]),
-]);
+);
 
 /** Number of decimal places a currency uses (ISO 4217). */
 export function minorUnits(currency: string): number {

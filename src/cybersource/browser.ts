@@ -1,4 +1,4 @@
-import type { CardDriver, FieldAppearance, FieldEvent, FieldStyle } from "../checkout/driver.ts";
+import type { CardDriver, FieldAppearance, FieldEvent, FieldState, FieldStyle } from "../checkout/driver.ts";
 import { field, text, toJson } from "../core/json.ts";
 import { loadScript } from "../core/script.ts";
 
@@ -79,9 +79,13 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
       const { month, year } = options.expiry();
       const form = microform;
       const transientToken = await new Promise<string>((resolve, reject) => {
-        form.createToken({ expirationMonth: month, expirationYear: year }, (error, token) =>
-          error ? reject(new Error(error.message ?? "Card details invalid")) : resolve(token),
-        );
+        form.createToken({ expirationMonth: month, expirationYear: year }, (error, token) => {
+          if (error) {
+            reject(new Error(error.message ?? "Card details invalid"));
+            return;
+          }
+          resolve(token);
+        });
       });
       return { transientToken };
     },
@@ -92,20 +96,29 @@ function watchField(input: MicroformField, name: "number" | "securityCode", emit
   input.on("focus", () => emit({ type: "field", field: name, change: { focused: true } }));
   input.on("blur", () => emit({ type: "field", field: name, change: { focused: false } }));
   input.on("change", ({ card, valid, couldBeValid, empty }) => {
-    emit({
-      type: "field",
-      field: name,
-      change: { empty, valid, error: valid || couldBeValid ? undefined : "invalid_value" },
-    });
-    if (name === "number") {
-      emit({ type: "brand", brand: card?.length === 1 ? card[0]?.name : undefined });
+    const change: Partial<FieldState> = { empty, valid, error: undefined };
+    if (!valid && !couldBeValid) {
+      change.error = "invalid_value";
     }
+    emit({ type: "field", field: name, change });
+    if (name !== "number") {
+      return;
+    }
+    if (card?.length !== 1) {
+      emit({ type: "brand", brand: undefined });
+      return;
+    }
+    emit({ type: "brand", brand: card[0]?.name });
   });
 }
 
 function microformStyles({ base, focus, hover, placeholder, valid, invalid }: FieldAppearance) {
   const styles = { input: base, ":focus": focus, ":hover": hover, "::placeholder": placeholder, valid, invalid };
-  return Object.fromEntries(
-    Object.entries(styles).flatMap(([state, style]): Array<[string, FieldStyle]> => (style ? [[state, style]] : [])),
-  );
+  const defined: Record<string, FieldStyle> = {};
+  for (const [state, style] of Object.entries(styles)) {
+    if (style) {
+      defined[state] = style;
+    }
+  }
+  return defined;
 }

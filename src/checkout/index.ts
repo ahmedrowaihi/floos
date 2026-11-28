@@ -56,38 +56,49 @@ export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutSta
     case "received":
       return receive(state, event.payment);
     case "mounted":
-      return state.status === "loading" ? [{ ...state, status: "ready" }, []] : [state, []];
+      if (state.status !== "loading") {
+        return [state, []];
+      }
+      return [patch(state, { status: "ready" }), []];
     case "pay":
-      return state.status === "ready"
-        ? [{ ...state, status: "submitting", error: undefined }, [{ type: "collect" }]]
-        : [state, []];
+      if (state.status !== "ready") {
+        return [state, []];
+      }
+      return [patch(state, { status: "submitting", error: undefined }), [{ type: "collect" }]];
     case "collected":
-      return state.status === "submitting" && state.payment
-        ? [state, [{ type: "submit", input: { step: state.payment.step, data: event.data } }]]
-        : [state, []];
+      if (state.status !== "submitting" || !state.payment) {
+        return [state, []];
+      }
+      return [state, [{ type: "submit", input: { step: state.payment.step, data: event.data } }]];
     case "rejected":
-      return state.status === "submitting" ? [{ ...state, status: "ready", error: event.error }, []] : [state, []];
+      if (state.status !== "submitting") {
+        return [state, []];
+      }
+      return [patch(state, { status: "ready", error: event.error }), []];
     case "resumed":
-      return state.payment?.action?.type === "frame" &&
-        (state.status === "authenticating" || state.status === "challenge")
-        ? [
-            { ...state, status: "authenticating" },
-            [{ type: "clear" }, { type: "submit", input: { step: state.payment.step, data: event.data } }],
-          ]
-        : [state, []];
-    case "failed":
-      return [{ ...state, status: "failed", error: event.error }, [{ type: "clear" }]];
-    case "field":
+      if (
+        state.payment?.action?.type !== "frame" ||
+        (state.status !== "authenticating" && state.status !== "challenge")
+      ) {
+        return [state, []];
+      }
       return [
-        {
-          ...state,
-          fields: { ...state.fields, [event.field]: { ...emptyField, ...state.fields[event.field], ...event.change } },
-        },
-        [],
+        patch(state, { status: "authenticating" }),
+        [{ type: "clear" }, { type: "submit", input: { step: state.payment.step, data: event.data } }],
       ];
+    case "failed":
+      return [patch(state, { status: "failed", error: event.error }), [{ type: "clear" }]];
+    case "field": {
+      const field = Object.assign({}, emptyField, state.fields[event.field], event.change);
+      return [patch(state, { fields: Object.assign({}, state.fields, { [event.field]: field }) }), []];
+    }
     case "brand":
-      return [{ ...state, brand: event.brand }, []];
+      return [patch(state, { brand: event.brand }), []];
   }
+}
+
+function patch(state: CheckoutState, changes: Partial<CheckoutState>): CheckoutState {
+  return Object.assign({}, state, changes);
 }
 
 function receive(state: CheckoutState, payment: ClientPayment): [CheckoutState, Array<CheckoutEffect>] {
@@ -108,10 +119,11 @@ function receive(state: CheckoutState, payment: ClientPayment): [CheckoutState, 
       [{ type: "mount", gateway: payment.action.gateway, data: payment.action.data }],
     ];
   }
-  return [
-    { status: payment.action.visible ? "challenge" : "authenticating", payment, fields, brand },
-    [{ type: "frame", action: payment.action }],
-  ];
+  let status: CheckoutStatus = "authenticating";
+  if (payment.action.visible) {
+    status = "challenge";
+  }
+  return [{ status, payment, fields, brand }, [{ type: "frame", action: payment.action }]];
 }
 
 /** What a payment form usually renders, derived from the state. */
@@ -167,7 +179,7 @@ export interface Checkout {
 
 /** Runs `update` and its effects. Read it with `useSyncExternalStore`, a Svelte store, or plain callbacks. */
 export function createCheckout(options: CheckoutOptions): Checkout {
-  const frames = "render" in options.frames ? options.frames : elementFrames(options.frames);
+  const frames = frameHost(options.frames);
   const listeners = new Set<() => void>();
   const stops = new Set<() => void>();
   let state: CheckoutState = { status: "idle", fields: {} };
@@ -187,9 +199,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     work: () => Promise<CheckoutEvent>,
     onError: (error: string) => CheckoutEvent = (error) => ({ type: "failed", error }),
   ) {
-    work().then(dispatch, (error: unknown) =>
-      dispatch(onError(error instanceof Error ? error.message : String(error))),
-    );
+    work().then(dispatch, (error: unknown) => dispatch(onError(errorMessage(error))));
   }
 
   function run(effect: CheckoutEffect): void {
@@ -208,7 +218,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
         return attempt(
           async () => ({
             type: "collected",
-            data: { ...(await options.driver.collect()), browser: collectBrowser() },
+            data: Object.assign({}, await options.driver.collect(), { browser: collectBrowser() }),
           }),
           (error) => ({ type: "rejected", error }),
         );
@@ -240,7 +250,10 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     }
     if (when === "return") {
       return listen((event) => {
-        const fields = event.origin === location.origin ? readReturnMessage(event.data) : undefined;
+        if (event.origin !== location.origin) {
+          return;
+        }
+        const fields = readReturnMessage(event.data);
         if (fields) {
           dispatch({ type: "resumed", data: fields });
         }
@@ -280,16 +293,35 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   };
 }
 
+function frameHost(frames: HTMLElement | FrameHost): FrameHost {
+  if ("render" in frames) {
+    return frames;
+  }
+  return elementFrames(frames);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
 /** Renders frames into a host element. Hidden frames are zero-sized; the challenge frame fills the element. */
 export function elementFrames(container: HTMLElement): FrameHost {
   return {
     render(action) {
       const frame = document.createElement("iframe");
       frame.name = `floos-${crypto.randomUUID()}`;
-      frame.dataset.floosFrame = action.visible ? "challenge" : "hidden";
+      frame.dataset.floosFrame = "hidden";
       frame.style.border = "0";
-      frame.width = action.visible ? String(action.size?.width ?? "100%") : "0";
-      frame.height = action.visible ? String(action.size?.height ?? 600) : "0";
+      frame.width = "0";
+      frame.height = "0";
+      if (action.visible) {
+        frame.dataset.floosFrame = "challenge";
+        frame.width = String(action.size?.width ?? "100%");
+        frame.height = String(action.size?.height ?? 600);
+      }
       container.replaceChildren(frame);
       if ("html" in action.content) {
         frame.srcdoc = action.content.html;
@@ -299,11 +331,9 @@ export function elementFrames(container: HTMLElement): FrameHost {
       form.method = "POST";
       form.action = action.content.url;
       form.target = frame.name;
-      form.append(
-        ...Object.entries(action.content.fields).map(([name, value]) =>
-          Object.assign(document.createElement("input"), { type: "hidden", name, value }),
-        ),
-      );
+      for (const [name, value] of Object.entries(action.content.fields)) {
+        form.append(Object.assign(document.createElement("input"), { type: "hidden", name, value }));
+      }
       container.append(form);
       form.submit();
       form.remove();

@@ -17,11 +17,8 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64url(input: string | Uint8Array): string {
-  return base64(typeof input === "string" ? encoder.encode(input) : input)
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
+function base64url(bytes: Uint8Array): string {
+  return base64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 /** Builds the `Authorization: Bearer` JWT Cybersource requires for REST calls (shared secret, HS256). */
@@ -31,9 +28,10 @@ export async function signRequest(
   now: number = Date.now(),
 ): Promise<string> {
   const iat = Math.floor(now / 1000);
-  const digest = request.body
-    ? base64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(request.body))))
-    : undefined;
+  let digest: string | undefined;
+  if (request.body) {
+    digest = base64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(request.body))));
+  }
   const claims = {
     iat,
     exp: iat + 120,
@@ -49,7 +47,7 @@ export async function signRequest(
     digestAlgorithm: digest && "SHA-256",
   };
   const header = { alg: "HS256", kid: credentials.keyId, typ: "JWT" };
-  const input = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
+  const input = `${base64url(encoder.encode(JSON.stringify(header)))}.${base64url(encoder.encode(JSON.stringify(claims)))}`;
   const secret = Uint8Array.from(atob(credentials.sharedSecret), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(input));

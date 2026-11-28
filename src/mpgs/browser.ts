@@ -59,8 +59,13 @@ export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
             displayControl: { formatCard: "EMBOSSED", invalidFieldCharacters: "REJECT" },
           },
           callbacks: {
-            initialized: (response: MpgsFormResponse) =>
-              response.status === "ok" ? resolve() : reject(new Error(`MPGS fields failed: ${response.status}`)),
+            initialized: (response: MpgsFormResponse) => {
+              if (response.status !== "ok") {
+                reject(new Error(`MPGS fields failed: ${response.status}`));
+                return;
+              }
+              resolve();
+            },
             formSessionUpdate: (response: MpgsFormResponse) => pending?.resolve(response),
           },
         });
@@ -96,12 +101,20 @@ function watchFields({ fields, appearance = {} }: MpgsFieldsOptions, emit: (even
   PaymentSession.onFocus?.(roles, (selector) => report(selector, { focused: true }));
   PaymentSession.onBlur?.(roles, (selector) => report(selector, { focused: false }));
   PaymentSession.onEmptinessChange?.(roles, (selector, { isEmpty }) => report(selector, { empty: isEmpty }));
-  PaymentSession.onValidityChange?.(roles, (selector, { isValid, errorReason }) =>
-    report(selector, { valid: isValid, error: isValid ? undefined : errorReason?.toLowerCase() }),
-  );
-  PaymentSession.onCardTypeChange?.((_selector, { status, brand }) =>
-    emit({ type: "brand", brand: status === "SUPPORTED" ? brand?.toLowerCase() : undefined }),
-  );
+  PaymentSession.onValidityChange?.(roles, (selector, { isValid, errorReason }) => {
+    const change: Partial<FieldState> = { valid: isValid, error: undefined };
+    if (!isValid) {
+      change.error = errorReason?.toLowerCase();
+    }
+    report(selector, change);
+  });
+  PaymentSession.onCardTypeChange?.((_selector, { status, brand }) => {
+    if (status !== "SUPPORTED") {
+      emit({ type: "brand", brand: undefined });
+      return;
+    }
+    emit({ type: "brand", brand: brand?.toLowerCase() });
+  });
 
   if (appearance.focus) {
     PaymentSession.setFocusStyle?.(styled, camelCase(appearance.focus));
@@ -116,11 +129,11 @@ function watchFields({ fields, appearance = {} }: MpgsFieldsOptions, emit: (even
 
 /** MPGS takes JavaScript style names: `font-size` → `fontSize`. */
 function camelCase(style: FieldStyle): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(style).flatMap(([name, value]): Array<[string, string]> =>
-      value === undefined
-        ? []
-        : [[name.replaceAll(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase()), value]],
-    ),
-  );
+  const entries: Array<[string, string]> = [];
+  for (const [name, value] of Object.entries(style)) {
+    if (value !== undefined) {
+      entries.push([name.replaceAll(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase()), value]);
+    }
+  }
+  return Object.fromEntries(entries);
 }
