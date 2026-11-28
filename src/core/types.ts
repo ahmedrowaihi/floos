@@ -118,6 +118,10 @@ export interface Gateway {
   name: string;
   start(payment: Payment): Promise<Step>;
   advance(payment: Payment, input: JsonObject, context: RequestContext): Promise<Step>;
+  /**
+   * `capture`, `refund` and `void` resolve with the gateway's clear answer. Throw when the answer is
+   * unclear (timeout, pending, unknown): floos then keeps the payment pending until `sync`.
+   */
   capture(payment: Payment, amount: number): Promise<Outcome>;
   refund(payment: Payment, amount: number): Promise<Outcome>;
   void(payment: Payment): Promise<Outcome>;
