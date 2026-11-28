@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>floos · MPGS demo</title>
+    <style>
+      body {
+        font: 16px system-ui;
+        max-width: 28rem;
+        margin: 3rem auto;
+        display: grid;
+        gap: 0.75rem;
+      }
+      input {
+        padding: 0.5rem;
+      }
+      #three-ds:empty {
+        display: none;
+      }
+      [data-invalid] {
+        outline: 2px solid crimson;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Pay</h1>
+    <input id="card-number" readonly placeholder="Card number" />
+    <input id="expiry-month" readonly placeholder="MM" />
+    <input id="expiry-year" readonly placeholder="YY" />
+    <input id="security-code" readonly placeholder="CVC" />
+    <input id="cardholder-name" readonly placeholder="Name on card" />
+    <button id="pay">Pay</button>
+    <p>
+      Status: <output id="status">idle</output> · Card: <output id="brand">–</output>
+      <output id="error"></output>
+    </p>
+    <div id="three-ds"></div>
+
+    <script type="module">
+      import { createCheckout, view } from "/dist/checkout.js";
+      import { mpgsFields } from "/dist/mpgs/browser.js";
+
+      const json = async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error);
+        return body;
+      };
+      const payment = await fetch("/pay", { method: "POST" }).then(json);
+      const checkout = createCheckout({
+        driver: mpgsFields({
+          fields: {
+            number: "#card-number",
+            expiryMonth: "#expiry-month",
+            expiryYear: "#expiry-year",
+            securityCode: "#security-code",
+            nameOnCard: "#cardholder-name",
+          },
+        }),
+        frames: document.querySelector("#three-ds"),
+        submit: (input) =>
+          fetch(`/pay/${payment.id}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(input),
+          }).then(json),
+        refresh: () => fetch(`/pay/${payment.id}`).then(json),
+      });
+
+      const status = document.querySelector("#status");
+      const selectors = { number: "#card-number", securityCode: "#security-code" };
+      checkout.subscribe(() => {
+        const state = checkout.getSnapshot();
+        const { canPay, error } = view(state);
+        status.textContent = status.dataset.status = state.status;
+        document.querySelector("#brand").textContent = state.brand ?? "–";
+        document.querySelector("#error").textContent = error ?? "";
+        document.querySelector("#pay").disabled = !canPay;
+        for (const [name, selector] of Object.entries(selectors)) {
+          document.querySelector(selector).toggleAttribute("data-invalid", Boolean(state.fields[name]?.error));
+        }
+      });
+      checkout.start(payment);
+      document.querySelector("#pay").onclick = () => checkout.pay();
+    </script>
+  </body>
+</html>

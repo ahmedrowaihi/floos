@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing (OIDC) needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: pnpm build
+      - name: Publish this version if npm doesn't have it
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if npm view "floos@$version" version >/dev/null 2>&1; then
+            echo "floos@$version is already published"
+            exit 0
+          fi
+          tag=latest
+          if [[ "$version" == *-* ]]; then
+            prerelease=${version#*-}
+            tag=${prerelease%%.*}
+          fi
+          npm publish --access public --tag "$tag"

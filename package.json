@@ -1,0 +1,57 @@
+{
+  "name": "floos",
+  "version": "0.1.0-alpha.0",
+  "description": "Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).",
+  "keywords": [
+    "3d-secure",
+    "card-payments",
+    "cybersource",
+    "mastercard",
+    "mpgs",
+    "payment-gateway",
+    "payments",
+    "saudi-arabia",
+    "typescript"
+  ],
+  "homepage": "https://github.com/ahmedrowaihi/floos#readme",
+  "bugs": "https://github.com/ahmedrowaihi/floos/issues",
+  "license": "MIT",
+  "author": "Ahmed Rowaihi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmedrowaihi/floos.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.js",
+    "./checkout": "./dist/checkout.js",
+    "./cybersource": "./dist/cybersource.js",
+    "./cybersource/browser": "./dist/cybersource/browser.js",
+    "./mpgs": "./dist/mpgs.js",
+    "./mpgs/browser": "./dist/mpgs/browser.js",
+    "./testing": "./dist/testing.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "check": "vp check",
+    "test": "vp test run",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/core": "0.18.5",
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@playwright/test": "^1.65.1",
+    "publint": "0.3.25",
+    "typescript": "7.0.2",
+    "vite-plus": "1.8.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.18.3"
+}
