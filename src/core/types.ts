@@ -1,3 +1,8 @@
+/** A value that survives `JSON.stringify` and a round trip through the host's database. */
+export type Json = string | number | boolean | null | Array<Json> | JsonObject;
+
+export type JsonObject = { [key: string]: Json | undefined };
+
 export type PaymentStatus =
   | "requires_action"
   | "processing"
@@ -45,7 +50,7 @@ export type Operation = "advance" | "capture" | "refund" | "void";
 /** What the browser sends back: the `step` it answers and the data it collected. */
 export interface AdvanceInput {
   step: number;
-  data?: Record<string, unknown>;
+  data?: JsonObject;
 }
 
 export interface Failure {
@@ -74,7 +79,7 @@ export interface Payment {
   customer?: Customer;
   gateway: string;
   /** Gateway-owned state (session ids, transaction ids). Opaque to the host. */
-  state: Record<string, unknown>;
+  state: JsonObject;
   action?: NextAction;
   failure?: Failure;
   /** The gateway call in flight while `processing`; still set after a crash until `sync`. */
@@ -96,7 +101,7 @@ export interface Step {
   status: PaymentStatus;
   capturedAmount?: number;
   refundedAmount?: number;
-  state?: Record<string, unknown>;
+  state?: JsonObject;
   action?: NextAction;
   failure?: Failure;
   exchanges?: Array<Exchange>;
@@ -104,7 +109,7 @@ export interface Step {
 
 export interface Outcome {
   ok: boolean;
-  state?: Record<string, unknown>;
+  state?: JsonObject;
   failure?: Failure;
   exchanges?: Array<Exchange>;
 }
@@ -112,7 +117,7 @@ export interface Outcome {
 export interface Gateway {
   name: string;
   start(payment: Payment): Promise<Step>;
-  advance(payment: Payment, input: Record<string, unknown>, context: RequestContext): Promise<Step>;
+  advance(payment: Payment, input: JsonObject, context: RequestContext): Promise<Step>;
   capture(payment: Payment, amount: number): Promise<Outcome>;
   refund(payment: Payment, amount: number): Promise<Outcome>;
   void(payment: Payment): Promise<Outcome>;

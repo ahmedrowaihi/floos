@@ -1,5 +1,6 @@
 import type { ClientPayment } from "../core/payments.ts";
-import type { AdvanceInput, NextAction } from "../core/types.ts";
+import { object, text, toJson } from "../core/json.ts";
+import type { AdvanceInput, JsonObject, NextAction } from "../core/types.ts";
 import type { CardDriver } from "./driver.ts";
 
 export type { CardDriver } from "./driver.ts";
@@ -26,9 +27,9 @@ export type CheckoutEvent =
   | { type: "received"; payment: ClientPayment }
   | { type: "mounted" }
   | { type: "pay" }
-  | { type: "collected"; data: Record<string, unknown> }
+  | { type: "collected"; data: JsonObject }
   | { type: "rejected"; error: string }
-  | { type: "resumed"; data: Record<string, unknown> }
+  | { type: "resumed"; data: JsonObject }
   | { type: "failed"; error: string };
 
 export type CheckoutEffect =
@@ -177,23 +178,29 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     }
   }
 
+  const resumed = () => dispatch({ type: "resumed", data: {} });
+
   function resume(when: FrameAction["resume"]): void {
     if (when === "now") {
-      return dispatch({ type: "resumed", data: {} });
+      return resumed();
     }
     if (when === "return") {
       return listen((event) => {
-        if (event.origin === location.origin && event.data?.floos === "return") {
-          dispatch({ type: "resumed", data: event.data.fields ?? {} });
+        const message = toJson(event.data);
+        if (event.origin === location.origin && text(message, "floos") === "return") {
+          dispatch({ type: "resumed", data: object(message, "fields") });
         }
       });
     }
-    const done = () => dispatch({ type: "resumed", data: {} });
-    later(when.timeoutMs, done);
-    listen((event) => event.origin === when.origin && done());
+    later(when.timeoutMs, resumed);
+    listen((event) => {
+      if (event.origin === when.origin) {
+        resumed();
+      }
+    });
   }
 
-  function listen(onMessage: (event: MessageEvent) => void): void {
+  function listen(onMessage: (event: MessageEvent<unknown>) => void): void {
     addEventListener("message", onMessage);
     stops.add(() => removeEventListener("message", onMessage));
   }
@@ -219,7 +226,16 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   };
 }
 
-function browserInfo(): Record<string, unknown> {
+/** Browser details 3-D Secure needs, sent with the card step. */
+type BrowserInfo = {
+  colorDepth?: number;
+  screenHeight?: number;
+  screenWidth?: number;
+  language?: string;
+  timeZone?: number;
+};
+
+function browserInfo(): BrowserInfo {
   if (typeof screen === "undefined") {
     return {};
   }

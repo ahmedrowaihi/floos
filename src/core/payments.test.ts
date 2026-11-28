@@ -3,9 +3,9 @@ import { fakeGateway, memoryStore } from "../testing/index.ts";
 import { FloosError } from "./errors.ts";
 import { createPayments, toClient } from "./payments.ts";
 import type { Payments } from "./payments.ts";
-import type { RequestContext } from "./types.ts";
+import type { JsonObject, RequestContext } from "./types.ts";
 
-async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+async function step(payments: Payments, id: string, data: JsonObject = {}, context?: RequestContext) {
   return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
 }
 
@@ -46,7 +46,9 @@ describe("createPayments", () => {
 
   it("charges once when the same step is sent twice at the same time", async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const gateway = fakeGateway({
       advance: async () => {
         await gate;
@@ -101,11 +103,15 @@ describe("createPayments", () => {
 
   it("won't sync over a gateway call that is still running", async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const { payments } = setup(fakeGateway({ advance: async () => (await gate, { status: "captured" }) }));
     const { id } = await payments.create(order);
     const advancing = step(payments, id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     await expect(payments.sync(id)).rejects.toMatchObject({ code: "conflict" });
     release();
     expect(await advancing).toMatchObject({ status: "captured", pending: undefined });
@@ -120,7 +126,9 @@ describe("createPayments", () => {
 
   it("guards a retried capture even when the previous attempt failed", async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let attempts = 0;
     const gateway = {
       ...fakeGateway(),
@@ -132,7 +140,9 @@ describe("createPayments", () => {
     await step(payments, id);
     expect(await payments.capture(id)).toMatchObject({ status: "authorized", failure: { code: "system_error" } });
     const capturing = payments.capture(id);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     await expect(payments.sync(id)).rejects.toMatchObject({ code: "conflict" });
     release();
     expect(await capturing).toMatchObject({ status: "captured", failure: undefined });

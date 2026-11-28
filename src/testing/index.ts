@@ -1,4 +1,4 @@
-import type { Gateway, Outcome, Payment, Step, Store } from "../core/types.ts";
+import type { Gateway, JsonObject, Outcome, Payment, Step, Store } from "../core/types.ts";
 
 /** In-memory compare-and-set store for tests and prototypes. */
 export function memoryStore(): Store & { payments: Map<string, Payment> } {
@@ -27,15 +27,13 @@ export function memoryStore(): Store & { payments: Map<string, Payment> } {
 
 export interface FakeGatewayOptions {
   /** Called for each `advance`; defaults to approving the payment. */
-  advance?: (payment: Payment, input: Record<string, unknown>) => Step | Promise<Step>;
+  advance?: (payment: Payment, input: JsonObject) => Step | Promise<Step>;
   outcome?: (operation: "capture" | "refund" | "void", payment: Payment, amount?: number) => Outcome;
 }
 
 /** A gateway that never leaves the process: collect card, then approve or decline. */
 export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls: Array<string> } {
   const calls: Array<string> = [];
-  const approve = (payment: Payment): Step =>
-    payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
   return {
     name: "fake",
     calls,
@@ -70,6 +68,10 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
       return payment.status === "processing" ? approve(payment) : { status: payment.status };
     },
   };
+}
+
+function approve(payment: Payment): Step {
+  return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
 }
 
 export { mockFetch } from "./fetch.ts";

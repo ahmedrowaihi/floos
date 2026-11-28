@@ -4,9 +4,9 @@ import { memoryStore, mockFetch } from "../testing/index.ts";
 import type { Route } from "../testing/index.ts";
 import { mpgs, parseMpgsWebhook } from "./index.ts";
 import type { Payments } from "../core/payments.ts";
-import type { RequestContext } from "../core/types.ts";
+import type { JsonObject, RequestContext } from "../core/types.ts";
 
-async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+async function step(payments: Payments, id: string, data: JsonObject = {}, context?: RequestContext) {
   return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
 }
 
@@ -304,24 +304,25 @@ describe("parseMpgsWebhook", () => {
     await expect(parseMpgsWebhook(request, "")).rejects.toMatchObject({ code: "invalid_input" });
   });
 
-  const request = (secret: string) =>
-    new Request("https://shop.example/webhooks/mpgs", {
-      method: "POST",
-      headers: { "x-notification-secret": secret, "x-notification-id": "n1" },
-      body: JSON.stringify({ order: { id }, transaction: { id: "pay-1" } }),
-    });
-
   it("rejects a wrong secret", async () => {
-    await expect(parseMpgsWebhook(request("nope"), "right")).rejects.toMatchObject({
+    await expect(parseMpgsWebhook(webhook("nope"), "right")).rejects.toMatchObject({
       code: "invalid_input",
     });
   });
 
   it("returns the payment to sync", async () => {
-    expect(await parseMpgsWebhook(request("right"), "right")).toMatchObject({
+    expect(await parseMpgsWebhook(webhook("right"), "right")).toMatchObject({
       paymentId: id,
       transactionId: "pay-1",
       notificationId: "n1",
     });
   });
 });
+
+function webhook(secret: string): Request {
+  return new Request("https://shop.example/webhooks/mpgs", {
+    method: "POST",
+    headers: { "x-notification-secret": secret, "x-notification-id": "n1" },
+    body: JSON.stringify({ order: { id }, transaction: { id: "pay-1" } }),
+  });
+}

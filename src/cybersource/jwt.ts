@@ -31,7 +31,10 @@ export async function signRequest(
   now: number = Date.now(),
 ): Promise<string> {
   const iat = Math.floor(now / 1000);
-  const claims: Record<string, unknown> = {
+  const digest = request.body
+    ? base64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(request.body))))
+    : undefined;
+  const claims = {
     iat,
     exp: iat + 120,
     iss: credentials.merchantId,
@@ -41,12 +44,10 @@ export async function signRequest(
     "request-resource-path": request.path,
     "v-c-jwt-version": "2",
     "v-c-merchant-id": credentials.merchantId,
+    // JSON.stringify drops both when there is no body.
+    digest,
+    digestAlgorithm: digest && "SHA-256",
   };
-  if (request.body) {
-    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(request.body));
-    claims.digest = base64(new Uint8Array(digest));
-    claims.digestAlgorithm = "SHA-256";
-  }
   const header = { alg: "HS256", kid: credentials.keyId, typ: "JWT" };
   const input = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
   const secret = Uint8Array.from(atob(credentials.sharedSecret), (c) => c.charCodeAt(0));

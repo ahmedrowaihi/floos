@@ -1,5 +1,6 @@
 import { FloosError } from "./errors.ts";
 import { REQUEST_TIMEOUT_MS } from "./http.ts";
+import { object, toJson } from "./json.ts";
 import { assertAmount } from "./money.ts";
 import type {
   AdvanceInput,
@@ -111,19 +112,6 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
     return save(claimed, applyStep(claimed, step), step.exchanges);
   }
 
-  function expectStatus(payment: Payment, allowed: Array<PaymentStatus>, operation: string): void {
-    if (!allowed.includes(payment.status)) {
-      throw new FloosError("invalid_state", `Cannot ${operation} a payment that is ${payment.status}`);
-    }
-  }
-
-  function expectAmount(amount: number, max: number, operation: string): void {
-    assertAmount(amount);
-    if (amount === 0 || amount > max) {
-      throw new FloosError("invalid_input", `${operation} amount must be between 1 and ${max}`);
-    }
-  }
-
   return {
     async create(input) {
       expectAmount(input.amount, Number.MAX_SAFE_INTEGER, "Payment");
@@ -168,7 +156,7 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
         throw new FloosError("conflict", `Step ${input.step} was already answered`);
       }
       return transact(payment, { operation: "advance" }, (claimed) =>
-        gateway.advance(claimed, input.data ?? {}, context),
+        gateway.advance(claimed, object(toJson(input.data)), context),
       );
     },
 
@@ -210,8 +198,9 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
 
     async sync(id) {
       const payment = await load(id);
-      if (inFlight(payment)) {
-        throw new FloosError("conflict", `A ${payment.pending!.operation} is still in progress`);
+      const running = inFlight(payment);
+      if (running) {
+        throw new FloosError("conflict", `A ${running.operation} is still in progress`);
       }
       const step = await gateway.retrieve(payment);
       const unresolved = step.status === "processing" ? { pending: payment.pending } : {};
@@ -220,12 +209,25 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
   };
 }
 
-/** A claimed call that hasn't failed and isn't older than the lease is assumed to still be running. */
-function inFlight(payment: Payment): boolean {
-  if (payment.status !== "processing" || !payment.pending || payment.failure) {
-    return false;
+function expectStatus(payment: Payment, allowed: Array<PaymentStatus>, operation: string): void {
+  if (!allowed.includes(payment.status)) {
+    throw new FloosError("invalid_state", `Cannot ${operation} a payment that is ${payment.status}`);
   }
-  return Date.now() - Date.parse(payment.pending.startedAt) < IN_FLIGHT_LEASE_MS;
+}
+
+function expectAmount(amount: number, max: number, operation: string): void {
+  assertAmount(amount);
+  if (amount === 0 || amount > max) {
+    throw new FloosError("invalid_input", `${operation} amount must be between 1 and ${max}`);
+  }
+}
+
+/** A claimed call that hasn't failed and isn't older than the lease is assumed to still be running. */
+function inFlight({ status, pending, failure }: Payment): Payment["pending"] {
+  if (status !== "processing" || !pending || failure) {
+    return undefined;
+  }
+  return Date.now() - Date.parse(pending.startedAt) < IN_FLIGHT_LEASE_MS ? pending : undefined;
 }
 
 function defaultId(): string {

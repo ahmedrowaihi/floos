@@ -1,40 +1,40 @@
 // ISO 4217 decimals, which gateways use. Intl's CLDR data differs for some currencies (IQD: 0 instead of 3).
-const exponents: Record<string, number> = {
-  BHD: 3,
-  IQD: 3,
-  JOD: 3,
-  KWD: 3,
-  LYD: 3,
-  OMR: 3,
-  TND: 3,
-  CLF: 4,
-  UYW: 4,
-  ...Object.fromEntries(
-    [
-      "BIF",
-      "CLP",
-      "DJF",
-      "GNF",
-      "ISK",
-      "JPY",
-      "KMF",
-      "KRW",
-      "PYG",
-      "RWF",
-      "UGX",
-      "UYI",
-      "VND",
-      "VUV",
-      "XAF",
-      "XOF",
-      "XPF",
-    ].map((code) => [code, 0]),
-  ),
-};
+const exponents = new Map<string, number>([
+  ...Object.entries({
+    BHD: 3,
+    IQD: 3,
+    JOD: 3,
+    KWD: 3,
+    LYD: 3,
+    OMR: 3,
+    TND: 3,
+    CLF: 4,
+    UYW: 4,
+  }),
+  ...[
+    "BIF",
+    "CLP",
+    "DJF",
+    "GNF",
+    "ISK",
+    "JPY",
+    "KMF",
+    "KRW",
+    "PYG",
+    "RWF",
+    "UGX",
+    "UYI",
+    "VND",
+    "VUV",
+    "XAF",
+    "XOF",
+    "XPF",
+  ].map((code): [string, number] => [code, 0]),
+]);
 
 /** Number of decimal places a currency uses (ISO 4217). */
 export function minorUnits(currency: string): number {
-  return exponents[currency.toUpperCase()] ?? 2;
+  return exponents.get(currency.toUpperCase()) ?? 2;
 }
 
 /** Formats an integer amount in minor units as a decimal string: `toDecimal(1050, "SAR")` → `"10.50"`. */

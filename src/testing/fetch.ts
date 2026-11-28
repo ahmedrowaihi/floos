@@ -1,8 +1,11 @@
+import { object, toJson } from "../core/json.ts";
+import type { JsonObject } from "../core/types.ts";
+
 export interface RecordedRequest {
   method: string;
   path: string;
   headers: Record<string, string>;
-  body: any;
+  body: JsonObject;
 }
 
 export type Route = (request: RecordedRequest) => { status?: number; body: unknown } | undefined;
@@ -11,12 +14,12 @@ export type Route = (request: RecordedRequest) => { status?: number; body: unkno
 export function mockFetch(route: Route): typeof fetch & { requests: Array<RecordedRequest> } {
   const requests: Array<RecordedRequest> = [];
   const fetcher = async (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const url = new URL(input instanceof Request ? input.url : input.toString());
+    const url = new URL(urlOf(input));
     const request: RecordedRequest = {
       method: init.method ?? "GET",
       path: url.pathname,
       headers: Object.fromEntries(new Headers(init.headers).entries()),
-      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      body: typeof init.body === "string" ? object(toJson(JSON.parse(init.body))) : {},
     };
     requests.push(request);
     const answer = route(request);
@@ -27,4 +30,11 @@ export function mockFetch(route: Route): typeof fetch & { requests: Array<Record
     return new Response(body, { status: answer.status ?? 200 });
   };
   return Object.assign(fetcher, { requests });
+}
+
+function urlOf(input: RequestInfo | URL): string {
+  if (typeof input === "string") {
+    return input;
+  }
+  return "href" in input ? input.href : input.url;
 }

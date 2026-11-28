@@ -6,7 +6,7 @@
  * app.post("/pay/return", async (c) => c.html(returnPage(Object.fromEntries(await c.req.formData()))))
  * ```
  */
-export function returnPage(fields: Record<string, unknown>): string {
+export function returnPage(fields: Record<string, FormDataEntryValue>): string {
   const data = Object.fromEntries(Object.entries(fields).filter(([, value]) => typeof value === "string"));
   const json = JSON.stringify({ floos: "return", fields: data }).replaceAll("<", String.raw`\u003c`);
   return `<!doctype html><meta charset="utf-8"><script>window.top.postMessage(${json}, location.origin)</script>`;

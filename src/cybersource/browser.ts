@@ -1,4 +1,5 @@
 import type { CardDriver } from "../checkout/driver.ts";
+import { field, text, toJson } from "../core/json.ts";
 import { loadScript } from "../core/script.ts";
 
 export interface CybersourceFieldsOptions {
@@ -7,7 +8,8 @@ export interface CybersourceFieldsOptions {
   securityCode: string | HTMLElement;
   /** Expiry is collected by your own inputs; Microform only hosts number and CVV. */
   expiry: () => { month: string; year: string };
-  styles?: Record<string, unknown>;
+  /** Microform styles by state, e.g. `{ input: { "font-size": "16px" }, invalid: { color: "#b00" } }`. */
+  styles?: Record<string, Record<string, string>>;
 }
 
 interface MicroformField {
@@ -26,17 +28,14 @@ declare const Flex: new (captureContext: string) => {
   microform(type: "card", options?: unknown): Microform;
 };
 
-function decodeContext(captureContext: string): {
-  clientLibrary: string;
-  clientLibraryIntegrity?: string;
-} {
+function decodeContext(captureContext: string) {
   const payload = captureContext.split(".")[1] ?? "";
-  const json = JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")));
-  const data = json.ctx?.[0]?.data;
-  if (!data?.clientLibrary) {
+  const data = field(toJson(JSON.parse(atob(payload.replaceAll("-", "+").replaceAll("_", "/")))), "ctx", 0, "data");
+  const clientLibrary = text(data, "clientLibrary");
+  if (!clientLibrary) {
     throw new Error("Capture context has no client library");
   }
-  return data;
+  return { clientLibrary, clientLibraryIntegrity: text(data, "clientLibraryIntegrity") };
 }
 
 /** Cybersource Microform v2 card fields. The library URL and integrity hash come from the capture context. */
@@ -46,8 +45,10 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
   return {
     gateway: "cybersource",
 
-    async mount(data) {
-      const captureContext = data.captureContext!;
+    async mount({ captureContext }) {
+      if (!captureContext) {
+        throw new Error("Cybersource card data has no capture context");
+      }
       const { clientLibrary, clientLibraryIntegrity } = decodeContext(captureContext);
       await loadScript(clientLibrary, clientLibraryIntegrity);
       microform = new Flex(captureContext).microform("card", { styles: options.styles });

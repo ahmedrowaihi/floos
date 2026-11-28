@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { field } from "../core/json.ts";
 import { createPayments } from "../core/payments.ts";
 import { memoryStore, mockFetch } from "../testing/index.ts";
 import type { Route } from "../testing/index.ts";
 import { cybersource, cybersourceHost, signRequest } from "./index.ts";
 import type { Payments } from "../core/payments.ts";
-import type { RequestContext } from "../core/types.ts";
+import type { JsonObject, RequestContext } from "../core/types.ts";
 
-async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+async function step(payments: Payments, id: string, data: JsonObject = {}, context?: RequestContext) {
   return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
 }
 
@@ -29,7 +30,7 @@ describe("signRequest", () => {
       { method: "POST", host: "apitest.cybersource.com", path: "/pts/v2/payments", body },
       1_700_000_000_000,
     );
-    const [header, claims, signature] = token.split(".") as [string, string, string];
+    const [header = "", claims = "", signature = ""] = token.split(".");
     expect(decode(header)).toEqual({ alg: "HS256", kid: "key-1", typ: "JWT" });
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
     expect(decode(claims)).toMatchObject({
@@ -154,7 +155,7 @@ describe("cybersource", () => {
       if (req.path !== "/pts/v2/payments") {
         return undefined;
       }
-      if (req.body.processingInformation.actionList[0] === "CONSUMER_AUTHENTICATION") {
+      if (field(req.body, "processingInformation", "actionList", 0) === "CONSUMER_AUTHENTICATION") {
         return {
           status: 201,
           body: {

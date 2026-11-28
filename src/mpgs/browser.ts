@@ -29,11 +29,14 @@ export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
   return {
     gateway: "mpgs",
 
-    async mount(data) {
-      await loadScript(data.scriptUrl!);
+    async mount({ sessionId, scriptUrl }) {
+      if (!sessionId || !scriptUrl) {
+        throw new Error("MPGS card data has no session");
+      }
+      await loadScript(scriptUrl);
       await new Promise<void>((resolve, reject) => {
         PaymentSession.configure({
-          session: data.sessionId,
+          session: sessionId,
           fields: { card: options.fields },
           frameEmbeddingMitigation: ["javascript"],
           interaction: {

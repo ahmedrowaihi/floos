@@ -1,7 +1,8 @@
 import { FloosError } from "../core/errors.ts";
 import { sendJson } from "../core/http.ts";
+import { field, object, oneOf, text } from "../core/json.ts";
 import { toDecimal } from "../core/money.ts";
-import type { Exchange, Gateway, Outcome, Payment, RequestContext, Step } from "../core/types.ts";
+import type { Exchange, Gateway, Json, JsonObject, Outcome, Payment, RequestContext, Step } from "../core/types.ts";
 import { signRequest } from "./jwt.ts";
 import type { CybersourceCredentials } from "./jwt.ts";
 
@@ -20,34 +21,30 @@ export interface CybersourceOptions extends CybersourceCredentials {
   fetch?: typeof fetch;
 }
 
-interface CybersourceState {
-  stage: "card" | "device" | "challenge";
+const stages = ["card", "device", "challenge"] as const;
+
+type CybersourceState = {
+  stage?: (typeof stages)[number];
   transientToken?: string;
   referenceId?: string;
-  browser?: Record<string, unknown>;
+  browser: JsonObject;
   authenticationTransactionId?: string;
   paymentId?: string;
   captureId?: string;
-}
+};
 
-/** The fields floos reads from Cybersource responses. */
-interface CybersourceResponse {
+/** The fields floos reads from a Cybersource payment or authentication response. */
+type CybersourceResult = {
   id?: string;
   status?: string;
   reason?: string;
   message?: string;
-  errorInformation?: { reason?: string; message?: string };
-  consumerAuthenticationInformation?: {
-    accessToken?: string;
-    authenticationTransactionId?: string;
-    deviceDataCollectionUrl?: string;
-    referenceId?: string;
-    stepUpUrl?: string;
-  };
-  applicationInformation?: { reasonCode?: string | number };
-  /** The capture context, which Cybersource returns as a bare JWT rather than JSON. */
-  raw?: string;
-}
+  accessToken?: string;
+  authenticationTransactionId?: string;
+  deviceDataCollectionUrl?: string;
+  referenceId?: string;
+  stepUpUrl?: string;
+};
 
 export function cybersourceHost(environment: "test" | "production", region: "global" | "sa" = "global"): string {
   return `${environment === "test" ? "apitest" : "api"}.${region === "sa" ? "sa." : ""}cybersource.com`;
@@ -65,53 +62,14 @@ export function cybersource(options: CybersourceOptions): Gateway {
       path,
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
-    return sendJson<CybersourceResponse>(fetcher, operation, `https://${host}${path}`, {
+    return sendJson(fetcher, operation, `https://${host}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
       payload,
     });
   }
 
-  const stateOf = (payment: Payment) => payment.state as unknown as CybersourceState;
-  const reference = (payment: Payment) => ({ code: payment.id });
-  const amountDetails = (payment: Payment, value = payment.amount) => ({
-    totalAmount: toDecimal(value, payment.currency),
-    currency: payment.currency,
-  });
-
-  function authorizationStep(payment: Payment, body: CybersourceResponse, exchanges: Array<Exchange>): Step {
-    const auth = body.consumerAuthenticationInformation ?? {};
-    switch (body.status) {
-      case "AUTHORIZED":
-        return { ...approved(payment), state: { paymentId: body.id }, exchanges };
-      case "AUTHORIZED_PENDING_REVIEW":
-        return { status: "processing", state: { paymentId: body.id }, exchanges };
-      case "PENDING_AUTHENTICATION":
-        if (!auth.stepUpUrl || !auth.accessToken) {
-          return { status: "failed", failure: { code: "authentication_unavailable" }, exchanges };
-        }
-        return {
-          status: "requires_action",
-          state: { stage: "challenge", authenticationTransactionId: auth.authenticationTransactionId },
-          action: {
-            type: "frame",
-            visible: true,
-            content: { url: auth.stepUpUrl, fields: { JWT: auth.accessToken, MD: payment.id } },
-            resume: "return",
-          },
-          exchanges,
-        };
-      default:
-        return {
-          status: "failed",
-          state: { paymentId: body.id },
-          failure: { code: failureCode(body, "declined"), message: body.errorInformation?.message ?? body.message },
-          exchanges,
-        };
-    }
-  }
-
-  async function authorize(payment: Payment, actionList: Array<string>, extra: Record<string, unknown>): Promise<Step> {
+  async function authorize(payment: Payment, actionList: Array<string>, extra: JsonObject): Promise<Step> {
     const res = await call("authorize", "POST", "/pts/v2/payments", {
       clientReferenceInformation: reference(payment),
       processingInformation: { capture: payment.capture === "auto", actionList },
@@ -119,34 +77,30 @@ export function cybersource(options: CybersourceOptions): Gateway {
       orderInformation: { amountDetails: amountDetails(payment), billTo: billTo(payment) },
       ...extra,
     });
-    return authorizationStep(payment, res.body, [res.exchange]);
+    return authorizationStep(payment, readResult(res.body), [res.exchange]);
   }
 
-  async function setupAuthentication(payment: Payment, input: Record<string, unknown>): Promise<Step> {
-    if (typeof input.transientToken !== "string") {
+  async function setupAuthentication(payment: Payment, input: JsonObject): Promise<Step> {
+    const transientToken = text(input, "transientToken");
+    if (!transientToken) {
       throw new FloosError("invalid_input", "transientToken is required");
     }
     const res = await call("setup_authentication", "POST", "/risk/v1/authentication-setups", {
       clientReferenceInformation: reference(payment),
-      tokenInformation: { transientToken: input.transientToken },
+      tokenInformation: { transientToken },
     });
-    const auth = res.body.consumerAuthenticationInformation;
-    if (!auth?.deviceDataCollectionUrl || !auth.accessToken) {
+    const { deviceDataCollectionUrl, accessToken, referenceId } = readResult(res.body);
+    if (!deviceDataCollectionUrl || !accessToken) {
       return { status: "failed", failure: { code: "authentication_unavailable" }, exchanges: [res.exchange] };
     }
     return {
       status: "requires_action",
-      state: {
-        stage: "device",
-        transientToken: input.transientToken,
-        referenceId: auth.referenceId,
-        browser: input.browser ?? {},
-      },
+      state: { stage: "device", transientToken, referenceId, browser: object(input, "browser") },
       action: {
         type: "frame",
         visible: false,
-        content: { url: auth.deviceDataCollectionUrl, fields: { JWT: auth.accessToken } },
-        resume: { origin: new URL(auth.deviceDataCollectionUrl).origin, timeoutMs: 10_000 },
+        content: { url: deviceDataCollectionUrl, fields: { JWT: accessToken } },
+        resume: { origin: new URL(deviceDataCollectionUrl).origin, timeoutMs: 10_000 },
       },
       exchanges: [res.exchange],
     };
@@ -155,15 +109,16 @@ export function cybersource(options: CybersourceOptions): Gateway {
   async function followOn(
     path: string,
     operation: string,
-    payload: unknown,
+    payload: JsonObject,
     okStatus: string,
   ): Promise<Outcome & { id?: string }> {
     const res = await call(operation, "POST", path, payload);
-    const ok = res.body.status === okStatus;
+    const result = readResult(res.body);
+    const ok = result.status === okStatus;
     return {
       ok,
-      id: res.body.id,
-      failure: ok ? undefined : { code: failureCode(res.body, "failed") },
+      id: result.id,
+      failure: ok ? undefined : { code: failureCode(result, "failed") },
       exchanges: [res.exchange],
     };
   }
@@ -178,8 +133,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
         allowedCardNetworks: options.allowedCardNetworks ?? ["VISA", "MASTERCARD", "MADA", "AMEX"],
         allowedPaymentTypes: ["CARD"],
       });
-      const captureContext = res.body.raw;
-      if (res.status >= 400 || typeof captureContext !== "string") {
+      // Cybersource returns the capture context as a bare JWT rather than JSON.
+      const captureContext = text(res.body, "raw");
+      if (res.status >= 400 || !captureContext) {
         throw new FloosError("gateway_error", "Cybersource did not return a capture context", res.body);
       }
       return {
@@ -202,12 +158,15 @@ export function cybersource(options: CybersourceOptions): Gateway {
             returnUrl: options.returnUrl,
             acsWindowSize: "05",
           },
-          deviceInformation: deviceInformation(state.browser ?? {}, context),
+          deviceInformation: deviceInformation(state.browser, context),
         });
       }
-      return authorize(payment, ["VALIDATE_CONSUMER_AUTHENTICATION"], {
-        consumerAuthenticationInformation: { authenticationTransactionId: state.authenticationTransactionId },
-      });
+      if (state.stage === "challenge") {
+        return authorize(payment, ["VALIDATE_CONSUMER_AUTHENTICATION"], {
+          consumerAuthenticationInformation: { authenticationTransactionId: state.authenticationTransactionId },
+        });
+      }
+      throw new FloosError("invalid_state", `Payment ${payment.id} has no Cybersource session`);
     },
 
     async capture(payment, value) {
@@ -267,7 +226,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
       if (res.status >= 400) {
         throw new FloosError("gateway_error", "Cybersource transaction lookup failed", res.body);
       }
-      const reasonCode = String(res.body.applicationInformation?.reasonCode);
+      const reasonCode = scalar(field(res.body, "applicationInformation", "reasonCode"));
       if (reasonCode !== "100") {
         return { status: "failed", failure: { code: `reason_${reasonCode}` }, exchanges: [res.exchange] };
       }
@@ -279,15 +238,82 @@ export function cybersource(options: CybersourceOptions): Gateway {
   };
 }
 
+function stateOf(payment: Payment): CybersourceState {
+  const { state } = payment;
+  return {
+    stage: oneOf(field(state, "stage"), stages),
+    transientToken: text(state, "transientToken"),
+    referenceId: text(state, "referenceId"),
+    browser: object(state, "browser"),
+    authenticationTransactionId: text(state, "authenticationTransactionId"),
+    paymentId: text(state, "paymentId"),
+    captureId: text(state, "captureId"),
+  };
+}
+
+function readResult(body: Json | undefined): CybersourceResult {
+  const auth = object(body, "consumerAuthenticationInformation");
+  return {
+    id: text(body, "id"),
+    status: text(body, "status"),
+    reason: text(body, "errorInformation", "reason") ?? text(body, "reason"),
+    message: text(body, "errorInformation", "message") ?? text(body, "message"),
+    accessToken: text(auth, "accessToken"),
+    authenticationTransactionId: text(auth, "authenticationTransactionId"),
+    deviceDataCollectionUrl: text(auth, "deviceDataCollectionUrl"),
+    referenceId: text(auth, "referenceId"),
+    stepUpUrl: text(auth, "stepUpUrl"),
+  };
+}
+
+function authorizationStep(payment: Payment, result: CybersourceResult, exchanges: Array<Exchange>): Step {
+  switch (result.status) {
+    case "AUTHORIZED":
+      return { ...approved(payment), state: { paymentId: result.id }, exchanges };
+    case "AUTHORIZED_PENDING_REVIEW":
+      return { status: "processing", state: { paymentId: result.id }, exchanges };
+    case "PENDING_AUTHENTICATION":
+      if (!result.stepUpUrl || !result.accessToken) {
+        return { status: "failed", failure: { code: "authentication_unavailable" }, exchanges };
+      }
+      return {
+        status: "requires_action",
+        state: { stage: "challenge", authenticationTransactionId: result.authenticationTransactionId },
+        action: {
+          type: "frame",
+          visible: true,
+          content: { url: result.stepUpUrl, fields: { JWT: result.accessToken, MD: payment.id } },
+          resume: "return",
+        },
+        exchanges,
+      };
+    default:
+      return {
+        status: "failed",
+        state: { paymentId: result.id },
+        failure: { code: failureCode(result, "declined"), message: result.message },
+        exchanges,
+      };
+  }
+}
+
 function approved(payment: Payment): Step {
   return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
 }
 
-function failureCode(body: CybersourceResponse, fallback: string): string {
-  return String(body.errorInformation?.reason ?? body.reason ?? body.status ?? fallback).toLowerCase();
+function failureCode(result: CybersourceResult, fallback: string): string {
+  return (result.reason ?? result.status ?? fallback).toLowerCase();
 }
 
-function billTo(payment: Payment) {
+function reference(payment: Payment): JsonObject {
+  return { code: payment.id };
+}
+
+function amountDetails(payment: Payment, value: number = payment.amount): JsonObject {
+  return { totalAmount: toDecimal(value, payment.currency), currency: payment.currency };
+}
+
+function billTo(payment: Payment): JsonObject {
   const c = payment.customer ?? {};
   return {
     firstName: c.firstName,
@@ -302,7 +328,7 @@ function billTo(payment: Payment) {
   };
 }
 
-function deviceInformation(browser: Record<string, unknown>, context: RequestContext) {
+function deviceInformation(browser: JsonObject, context: RequestContext): JsonObject {
   return {
     ipAddress: context.ipAddress,
     userAgentBrowserValue: context.userAgent,
@@ -311,13 +337,14 @@ function deviceInformation(browser: Record<string, unknown>, context: RequestCon
     httpBrowserLanguage: browser.language,
     httpBrowserJavaEnabled: "N",
     httpBrowserJavaScriptEnabled: "Y",
-    httpBrowserColorDepth: text(browser.colorDepth),
-    httpBrowserScreenHeight: text(browser.screenHeight),
-    httpBrowserScreenWidth: text(browser.screenWidth),
-    httpBrowserTimeDifference: text(browser.timeZone),
+    httpBrowserColorDepth: scalar(browser.colorDepth),
+    httpBrowserScreenHeight: scalar(browser.screenHeight),
+    httpBrowserScreenWidth: scalar(browser.screenWidth),
+    httpBrowserTimeDifference: scalar(browser.timeZone),
   };
 }
 
-function text(value: unknown): string | undefined {
+/** Cybersource sends and expects some numbers as strings. */
+function scalar(value: Json | undefined): string | undefined {
   return typeof value === "number" || typeof value === "string" ? String(value) : undefined;
 }

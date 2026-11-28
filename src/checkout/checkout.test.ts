@@ -104,7 +104,6 @@ describe("createCheckout", () => {
       refresh: async () => base,
       frames: { render: () => void frames.push("render"), clear: () => void frames.push("clear") },
     });
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
     checkout.start(collect);
     await settled();
@@ -119,3 +118,9 @@ describe("createCheckout", () => {
     expect(checkout.getSnapshot()).toMatchObject({ status: "succeeded" });
   });
 });
+
+function settled(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
