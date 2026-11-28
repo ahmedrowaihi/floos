@@ -1,6 +1,6 @@
 import { collectBrowser } from "../core/browser.ts";
 import type { ClientPayment } from "../core/payments.ts";
-import { object, text, toJson } from "../core/json.ts";
+import { readReturnMessage } from "../core/return-page.ts";
 import type { AdvanceInput, JsonObject, NextAction } from "../core/types.ts";
 import type { CardDriver, FieldEvent, FieldName, FieldState } from "./driver.ts";
 
@@ -229,9 +229,9 @@ export function createCheckout(options: CheckoutOptions): Checkout {
     }
     if (when === "return") {
       return listen((event) => {
-        const message = toJson(event.data);
-        if (event.origin === location.origin && text(message, "floos") === "return") {
-          dispatch({ type: "resumed", data: object(message, "fields") });
+        const fields = event.origin === location.origin ? readReturnMessage(event.data) : undefined;
+        if (fields) {
+          dispatch({ type: "resumed", data: fields });
         }
       });
     }
