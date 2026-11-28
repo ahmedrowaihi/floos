@@ -21,20 +21,21 @@ interface MpgsFormResponse {
 
 type FieldCallback = (selector: string) => void;
 
+// Field callbacks and styles are missing from older `session.js` versions, so each is optional.
 declare const PaymentSession: {
   configure(config: unknown): void;
   updateSessionFromForm(type: "card"): void;
-  onFocus(roles: Array<string>, callback: FieldCallback): void;
-  onBlur(roles: Array<string>, callback: FieldCallback): void;
-  onEmptinessChange(roles: Array<string>, callback: (selector: string, result: { isEmpty: boolean }) => void): void;
-  onValidityChange(
+  onFocus?(roles: Array<string>, callback: FieldCallback): void;
+  onBlur?(roles: Array<string>, callback: FieldCallback): void;
+  onEmptinessChange?(roles: Array<string>, callback: (selector: string, result: { isEmpty: boolean }) => void): void;
+  onValidityChange?(
     roles: Array<string>,
     callback: (selector: string, result: { isValid: boolean; errorReason?: string }) => void,
   ): void;
-  onCardTypeChange(callback: (selector: string, result: { status: string; brand?: string }) => void): void;
-  setFocusStyle(roles: Array<string>, styles: Record<string, string>): void;
-  setHoverStyle(roles: Array<string>, styles: Record<string, string>): void;
-  setPlaceholderStyle(roles: Array<string>, styles: Record<string, string>): void;
+  onCardTypeChange?(callback: (selector: string, result: { status: string; brand?: string }) => void): void;
+  setFocusStyle?(roles: Array<string>, styles: Record<string, string>): void;
+  setHoverStyle?(roles: Array<string>, styles: Record<string, string>): void;
+  setPlaceholderStyle?(roles: Array<string>, styles: Record<string, string>): void;
 };
 
 const fieldNames = ["number", "securityCode", "expiryMonth", "expiryYear", "nameOnCard"] as const;
@@ -96,24 +97,24 @@ function watchFields({ fields, appearance = {} }: MpgsFieldsOptions, emit: (even
     }
   };
 
-  PaymentSession.onFocus(roles, (selector) => report(selector, { focused: true }));
-  PaymentSession.onBlur(roles, (selector) => report(selector, { focused: false }));
-  PaymentSession.onEmptinessChange(roles, (selector, { isEmpty }) => report(selector, { empty: isEmpty }));
-  PaymentSession.onValidityChange(roles, (selector, { isValid, errorReason }) =>
+  PaymentSession.onFocus?.(roles, (selector) => report(selector, { focused: true }));
+  PaymentSession.onBlur?.(roles, (selector) => report(selector, { focused: false }));
+  PaymentSession.onEmptinessChange?.(roles, (selector, { isEmpty }) => report(selector, { empty: isEmpty }));
+  PaymentSession.onValidityChange?.(roles, (selector, { isValid, errorReason }) =>
     report(selector, { valid: isValid, error: isValid ? undefined : errorReason?.toLowerCase() }),
   );
-  PaymentSession.onCardTypeChange((_selector, { status, brand }) =>
+  PaymentSession.onCardTypeChange?.((_selector, { status, brand }) =>
     emit({ type: "brand", brand: status === "SUPPORTED" ? brand?.toLowerCase() : undefined }),
   );
 
   if (appearance.focus) {
-    PaymentSession.setFocusStyle(styled, camelCase(appearance.focus));
+    PaymentSession.setFocusStyle?.(styled, camelCase(appearance.focus));
   }
   if (appearance.hover) {
-    PaymentSession.setHoverStyle(styled, camelCase(appearance.hover));
+    PaymentSession.setHoverStyle?.(styled, camelCase(appearance.hover));
   }
   if (appearance.placeholder) {
-    PaymentSession.setPlaceholderStyle(roles, camelCase(appearance.placeholder));
+    PaymentSession.setPlaceholderStyle?.(roles, camelCase(appearance.placeholder));
   }
 }
 
