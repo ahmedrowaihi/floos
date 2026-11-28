@@ -8,6 +8,7 @@ export interface CybersourceCredentials {
 
 const encoder = new TextEncoder();
 
+// Uint8Array.prototype.toBase64 would replace this, but Node 24 doesn't ship it yet.
 function base64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);

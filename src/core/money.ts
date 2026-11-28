@@ -1,3 +1,4 @@
+// ISO 4217 decimals, which gateways use. Intl's CLDR data differs for some currencies (IQD: 0 instead of 3).
 const exponents: Record<string, number> = {
   BHD: 3,
   IQD: 3,

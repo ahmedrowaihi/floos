@@ -24,7 +24,7 @@ declare const PaymentSession: {
 
 /** Card fields hosted by MPGS (`session.js`). Card data never touches your page or server. */
 export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
-  let pending: { resolve: (r: MpgsFormResponse) => void } | undefined;
+  let pending: PromiseWithResolvers<MpgsFormResponse> | undefined;
 
   return {
     gateway: "mpgs",
@@ -49,10 +49,9 @@ export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
     },
 
     async collect() {
-      const response = await new Promise<MpgsFormResponse>((resolve) => {
-        pending = { resolve };
-        PaymentSession.updateSessionFromForm("card");
-      });
+      pending = Promise.withResolvers();
+      PaymentSession.updateSessionFromForm("card");
+      const response = await pending.promise;
       pending = undefined;
       if (response.status !== "ok") {
         throw Object.assign(new Error(`Card details invalid: ${response.status}`), {

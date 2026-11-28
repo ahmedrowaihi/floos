@@ -34,11 +34,11 @@ export function mpgs(options: MpgsOptions): Gateway {
   const api = `${options.baseUrl}/api/rest/version/${version}/merchant/${options.merchantId}`;
   const authorization = `Basic ${btoa(`merchant.${options.merchantId}:${options.password}`)}`;
 
-  function call(operation: string, method: string, path: string, body?: unknown) {
+  function call(operation: string, method: string, path: string, payload?: unknown) {
     return sendJson(fetcher, operation, api + path, {
       method,
       headers: { authorization, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      payload,
     });
   }
 

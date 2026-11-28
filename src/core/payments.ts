@@ -1,4 +1,5 @@
 import { FloosError } from "./errors.ts";
+import { REQUEST_TIMEOUT_MS } from "./http.ts";
 import { assertAmount } from "./money.ts";
 import type {
   AdvanceInput,
@@ -57,7 +58,7 @@ export interface Payments {
 }
 
 const MAX_EXCHANGES = 50;
-const IN_FLIGHT_LEASE_MS = 120_000;
+const IN_FLIGHT_LEASE_MS = REQUEST_TIMEOUT_MS * 4;
 
 export function createPayments({ gateway, store, createId = defaultId }: PaymentsOptions): Payments {
   async function load(id: string): Promise<Payment> {

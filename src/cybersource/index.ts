@@ -40,12 +40,16 @@ export function cybersource(options: CybersourceOptions): Gateway {
   const fetcher = options.fetch ?? fetch;
 
   async function call(operation: string, method: string, path: string, payload?: unknown) {
-    const body = payload === undefined ? undefined : JSON.stringify(payload);
-    const token = await signRequest(options, { method, host, path, body });
+    const token = await signRequest(options, {
+      method,
+      host,
+      path,
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
     return sendJson(fetcher, operation, `https://${host}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
-      body,
+      payload,
     });
   }
 
