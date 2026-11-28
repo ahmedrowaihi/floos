@@ -47,13 +47,7 @@ export async function signRequest(
   const header = { alg: "HS256", kid: credentials.keyId, typ: "JWT" };
   const input = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
   const secret = Uint8Array.from(atob(credentials.sharedSecret), (c) => c.charCodeAt(0));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    secret,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(input));
   return `${input}.${base64url(new Uint8Array(signature))}`;
 }

@@ -2,6 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { fakeGateway, memoryStore } from "../testing/index.ts";
 import { FloosError } from "./errors.ts";
 import { createPayments, toClient } from "./payments.ts";
+import type { Payments } from "./payments.ts";
+import type { RequestContext } from "./types.ts";
+
+async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+  return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
+}
 
 function setup(gateway = fakeGateway()) {
   const store = memoryStore();
@@ -17,6 +23,7 @@ describe("createPayments", () => {
     expect(payment).toMatchObject({ status: "requires_action", currency: "SAR", version: 1 });
     expect(toClient(payment)).toEqual({
       id: payment.id,
+      step: 1,
       status: "requires_action",
       amount: 10_000,
       currency: "SAR",
@@ -27,13 +34,13 @@ describe("createPayments", () => {
 
   it("captures on approval and records a decline", async () => {
     const { payments } = setup();
-    const approved = await payments.advance((await payments.create(order)).id, {});
+    const approved = await step(payments, (await payments.create(order)).id, {});
     expect(approved).toMatchObject({
       status: "captured",
       capturedAmount: 10_000,
       action: undefined,
     });
-    const declined = await payments.advance((await payments.create(order)).id, { decline: true });
+    const declined = await step(payments, (await payments.create(order)).id, { decline: true });
     expect(declined).toMatchObject({ status: "failed", failure: { code: "declined" } });
   });
 
@@ -48,7 +55,7 @@ describe("createPayments", () => {
     });
     const { payments } = setup(gateway);
     const { id } = await payments.create(order);
-    const results = Promise.allSettled([payments.advance(id, {}), payments.advance(id, {})]);
+    const results = Promise.allSettled([step(payments, id, {}), step(payments, id, {})]);
     release();
     const [first, second] = await results;
     expect(first.status).toBe("fulfilled");
@@ -62,8 +69,8 @@ describe("createPayments", () => {
   it("rejects steps that don't fit the current status", async () => {
     const { payments } = setup();
     const { id } = await payments.create(order);
-    await payments.advance(id, {});
-    await expect(payments.advance(id, {})).rejects.toMatchObject({ code: "invalid_state" });
+    await step(payments, id, {});
+    await expect(step(payments, id, {})).rejects.toMatchObject({ code: "invalid_state" });
     await expect(payments.void(id)).rejects.toMatchObject({ code: "invalid_state" });
     await expect(payments.get("missing")).rejects.toBeInstanceOf(FloosError);
   });
@@ -71,7 +78,7 @@ describe("createPayments", () => {
   it("captures part of an authorization, then refunds in parts", async () => {
     const { payments } = setup();
     const { id } = await payments.create({ ...order, capture: "manual" });
-    expect(await payments.advance(id, {})).toMatchObject({ status: "authorized" });
+    expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     await expect(payments.capture(id, 20_000)).rejects.toMatchObject({ code: "invalid_input" });
     expect(await payments.capture(id, 8_000)).toMatchObject({
       status: "captured",
@@ -88,19 +95,18 @@ describe("createPayments", () => {
   it("voids an authorization", async () => {
     const { payments } = setup();
     const { id } = await payments.create({ ...order, capture: "manual" });
-    await payments.advance(id, {});
+    await step(payments, id, {});
     expect(await payments.void(id)).toMatchObject({ status: "voided" });
   });
 
   it("keeps the status when the gateway rejects a refund", async () => {
     const { payments } = setup(
       fakeGateway({
-        outcome: (op) =>
-          op === "refund" ? { ok: false, failure: { code: "refund_limit" } } : { ok: true },
+        outcome: (op) => (op === "refund" ? { ok: false, failure: { code: "refund_limit" } } : { ok: true }),
       }),
     );
     const { id } = await payments.create(order);
-    await payments.advance(id, {});
+    await step(payments, id, {});
     expect(await payments.refund(id)).toMatchObject({
       status: "captured",
       refundedAmount: 0,
@@ -116,7 +122,7 @@ describe("createPayments", () => {
     });
     const { payments } = setup(gateway);
     const { id } = await payments.create(order);
-    await expect(payments.advance(id, {})).rejects.toMatchObject({ code: "gateway_error" });
+    await expect(step(payments, id, {})).rejects.toMatchObject({ code: "gateway_error" });
     expect(await payments.get(id)).toMatchObject({
       status: "processing",
       failure: { code: "gateway_unreachable" },

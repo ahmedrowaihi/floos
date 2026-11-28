@@ -1,9 +1,4 @@
-export type FloosErrorCode =
-  | "not_found"
-  | "invalid_state"
-  | "conflict"
-  | "invalid_input"
-  | "gateway_error";
+export type FloosErrorCode = "not_found" | "invalid_state" | "conflict" | "invalid_input" | "gateway_error";
 
 export class FloosError extends Error {
   readonly code: FloosErrorCode;

@@ -3,6 +3,12 @@ import { createPayments } from "../core/payments.ts";
 import { memoryStore, mockFetch } from "../testing/index.ts";
 import type { Route } from "../testing/index.ts";
 import { mpgs, parseMpgsWebhook } from "./index.ts";
+import type { Payments } from "../core/payments.ts";
+import type { RequestContext } from "../core/types.ts";
+
+async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+  return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
+}
 
 const base = "/api/rest/version/100/merchant/TEST123";
 const id = "pay_1";
@@ -35,8 +41,7 @@ const available = {
 };
 const approved = { result: "SUCCESS", response: { gatewayCode: "APPROVED" }, order };
 const frictionless: Route = (req) => {
-  if (req.path === tx("auth-1") && req.body.apiOperation === "INITIATE_AUTHENTICATION")
-    return { body: available };
+  if (req.path === tx("auth-1") && req.body.apiOperation === "INITIATE_AUTHENTICATION") return { body: available };
   if (req.path === tx("auth-1") && req.body.apiOperation === "AUTHENTICATE_PAYER") {
     return {
       body: {
@@ -59,24 +64,17 @@ describe("mpgs", () => {
       gateway: "mpgs",
       data: {
         sessionId: "SESSION1",
-        scriptUrl:
-          "https://test-gateway.mastercard.com/form/version/100/merchant/TEST123/session.js",
+        scriptUrl: "https://test-gateway.mastercard.com/form/version/100/merchant/TEST123/session.js",
       },
     });
-    expect(fetch.requests[0]!.headers.authorization).toBe(
-      `Basic ${btoa("merchant.TEST123:secret")}`,
-    );
+    expect(fetch.requests[0]!.headers.authorization).toBe(`Basic ${btoa("merchant.TEST123:secret")}`);
     expect(fetch.requests[1]!.body).toEqual({ order: { amount: "100.00", currency: "SAR", id } });
   });
 
   it("pays after frictionless 3-D Secure", async () => {
     const { fetch, payments } = setup(frictionless);
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    const payment = await payments.advance(
-      id,
-      { browser: { screenWidth: 1280 } },
-      { ipAddress: "1.2.3.4" },
-    );
+    const payment = await step(payments, id, { browser: { screenWidth: 1280 } }, { ipAddress: "1.2.3.4" });
     expect(payment).toMatchObject({ status: "captured", capturedAmount: 10_000 });
     const pay = fetch.requests.find((r) => r.path === tx("pay-1"))!;
     expect(pay.body).toMatchObject({
@@ -119,28 +117,26 @@ describe("mpgs", () => {
       return frictionless(req);
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    const method = await payments.advance(id, {});
+    const method = await step(payments, id, {});
     expect(method.action).toEqual({
       type: "frame",
       visible: false,
       content: { html: "<form id=method></form>" },
       resume: "now",
     });
-    const challenge = await payments.advance(id, {});
+    const challenge = await step(payments, id, {});
     expect(challenge.action).toMatchObject({ type: "frame", visible: true, resume: "return" });
-    expect(await payments.advance(id, { anything: "ignored" })).toMatchObject({
+    expect(await step(payments, id, { anything: "ignored" })).toMatchObject({
       status: "captured",
     });
   });
 
   it("fails when the gateway answers for a different amount", async () => {
     const { payments } = setup((req) =>
-      req.path === tx("pay-1")
-        ? { body: { ...approved, order: { ...order, amount: 1 } } }
-        : frictionless(req),
+      req.path === tx("pay-1") ? { body: { ...approved, order: { ...order, amount: 1 } } } : frictionless(req),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    expect(await payments.advance(id, {})).toMatchObject({
+    expect(await step(payments, id, {})).toMatchObject({
       status: "failed",
       failure: { code: "order_mismatch" },
     });
@@ -153,7 +149,7 @@ describe("mpgs", () => {
         : frictionless(req),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    expect(await payments.advance(id, {})).toMatchObject({
+    expect(await step(payments, id, {})).toMatchObject({
       status: "failed",
       failure: { code: "insufficient_funds" },
     });
@@ -161,12 +157,10 @@ describe("mpgs", () => {
 
   it("authorizes, captures, refunds and voids with new transaction ids", async () => {
     const { fetch, payments } = setup((req) =>
-      /\/transaction\/(capture|refund|void)-\d$/.test(req.path)
-        ? { body: { result: "SUCCESS" } }
-        : frictionless(req),
+      /\/transaction\/(capture|refund|void)-\d$/.test(req.path) ? { body: { result: "SUCCESS" } } : frictionless(req),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
-    expect(await payments.advance(id, {})).toMatchObject({ status: "authorized" });
+    expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     expect(fetch.requests.at(-1)!.body.apiOperation).toBe("AUTHORIZE");
     await payments.capture(id, 6_000);
     await payments.refund(id, 1_000);
@@ -185,7 +179,7 @@ describe("mpgs", () => {
       req.path.endsWith("/void-1") ? { body: { result: "SUCCESS" } } : frictionless(req),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
-    await payments.advance(id, {});
+    await step(payments, id, {});
     expect(await payments.void(id)).toMatchObject({ status: "voided" });
     expect(fetch.requests.at(-1)!.body).toEqual({
       apiOperation: "VOID",
@@ -204,6 +198,7 @@ describe("mpgs", () => {
         return {
           body: {
             ...order,
+            totalCapturedAmount: 100,
             transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
           },
         };
@@ -211,7 +206,7 @@ describe("mpgs", () => {
       return frictionless(req);
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    await expect(payments.advance(id, {})).rejects.toMatchObject({ code: "gateway_error" });
+    await expect(step(payments, id, {})).rejects.toMatchObject({ code: "gateway_error" });
     expect(await payments.get(id)).toMatchObject({ status: "processing" });
     expect(await payments.sync(id)).toMatchObject({
       status: "captured",
@@ -220,7 +215,89 @@ describe("mpgs", () => {
   });
 });
 
+describe("mpgs recovery", () => {
+  it("syncs a refund whose response was lost instead of reopening it", async () => {
+    let refunded = false;
+    const { fetch, payments } = setup((req) => {
+      if (req.path === tx("refund-1")) {
+        refunded = true;
+        throw new Error("socket hang up");
+      }
+      if (req.method === "GET" && req.path === `${base}/order/${id}`) {
+        return {
+          body: {
+            ...order,
+            totalCapturedAmount: 100,
+            totalRefundedAmount: refunded ? 40 : 0,
+            transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
+          },
+        };
+      }
+      return frictionless(req);
+    });
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
+    await step(payments, id);
+    await expect(payments.refund(id, 4_000)).rejects.toMatchObject({ code: "gateway_error" });
+    expect(await payments.get(id)).toMatchObject({
+      status: "processing",
+      pending: { operation: "refund", amount: 4_000 },
+    });
+    await expect(payments.refund(id, 4_000)).rejects.toMatchObject({ code: "invalid_state" });
+    expect(await payments.sync(id)).toMatchObject({
+      status: "partially_refunded",
+      refundedAmount: 4_000,
+      pending: undefined,
+    });
+    expect(fetch.requests.filter((r) => r.path === tx("refund-1"))).toHaveLength(1);
+  });
+
+  it("accepts a sync after the payment is captured", async () => {
+    const { payments } = setup((req) =>
+      req.method === "GET" && req.path === `${base}/order/${id}`
+        ? {
+            body: {
+              ...order,
+              totalCapturedAmount: 100,
+              transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
+            },
+          }
+        : frictionless(req),
+    );
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
+    await step(payments, id);
+    expect(await payments.sync(id)).toMatchObject({ status: "captured", capturedAmount: 10_000 });
+  });
+
+  it("rejects a stale step from a repeated browser request", async () => {
+    const { payments } = setup(frictionless);
+    const created = await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
+    await payments.advance(id, { step: created.version });
+    await expect(payments.advance(id, { step: created.version })).rejects.toMatchObject({
+      code: expect.stringMatching(/conflict|invalid_state/),
+    });
+  });
+
+  it("refuses a gateway URL without https", () => {
+    expect(() =>
+      mpgs({
+        merchantId: "m",
+        password: "p",
+        baseUrl: "http://gateway.example",
+        returnUrl: "https://shop.example/r",
+      }),
+    ).toThrow("https");
+  });
+});
+
 describe("parseMpgsWebhook", () => {
+  it("refuses to run without a configured secret", async () => {
+    const request = new Request("https://shop.example/webhooks/mpgs", {
+      method: "POST",
+      body: "{}",
+    });
+    await expect(parseMpgsWebhook(request, "")).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
   const request = (secret: string) =>
     new Request("https://shop.example/webhooks/mpgs", {
       method: "POST",

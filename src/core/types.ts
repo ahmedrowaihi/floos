@@ -40,6 +40,14 @@ export type NextAction =
       resume: "now" | "return" | { origin: string; timeoutMs: number };
     };
 
+export type Operation = "advance" | "capture" | "refund" | "void";
+
+/** What the browser sends back: the `step` it answers and the data it collected. */
+export interface AdvanceInput {
+  step: number;
+  data?: Record<string, unknown>;
+}
+
 export interface Failure {
   code: string;
   message?: string;
@@ -69,6 +77,8 @@ export interface Payment {
   state: Record<string, unknown>;
   action?: NextAction;
   failure?: Failure;
+  /** The gateway call in flight while `processing`; still set after a crash until `sync`. */
+  pending?: { operation: Operation; amount?: number };
   exchanges: Exchange[];
   version: number;
   createdAt: string;
@@ -84,6 +94,8 @@ export interface RequestContext {
 
 export interface Step {
   status: PaymentStatus;
+  capturedAmount?: number;
+  refundedAmount?: number;
   state?: Record<string, unknown>;
   action?: NextAction;
   failure?: Failure;

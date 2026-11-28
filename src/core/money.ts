@@ -6,8 +6,29 @@ const exponents: Record<string, number> = {
   LYD: 3,
   OMR: 3,
   TND: 3,
-  JPY: 0,
-  KRW: 0,
+  CLF: 4,
+  UYW: 4,
+  ...Object.fromEntries(
+    [
+      "BIF",
+      "CLP",
+      "DJF",
+      "GNF",
+      "ISK",
+      "JPY",
+      "KMF",
+      "KRW",
+      "PYG",
+      "RWF",
+      "UGX",
+      "UYI",
+      "VND",
+      "VUV",
+      "XAF",
+      "XOF",
+      "XPF",
+    ].map((code) => [code, 0]),
+  ),
 };
 
 /** Number of decimal places a currency uses (ISO 4217). */
@@ -30,8 +51,7 @@ export function fromDecimal(value: string, currency: string): number {
   const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
   if (!match) throw new RangeError(`Invalid amount "${value}"`);
   const fraction = (match[2] ?? "").replace(/0+$/, "");
-  if (fraction.length > e)
-    throw new RangeError(`"${value}" has more than ${e} decimals for ${currency}`);
+  if (fraction.length > e) throw new RangeError(`"${value}" has more than ${e} decimals for ${currency}`);
   return Number(match[1]) * 10 ** e + Number(fraction.padEnd(e, "0") || "0");
 }
 

@@ -38,6 +38,7 @@ app.post("/pay", async (c) => {
   return c.json(toClient(payment));
 });
 
+// The browser sends back `{ step, data }`; a repeated request for an old step gets a conflict.
 app.post("/pay/:id", async (c) => {
   const payment = await payments.advance(c.req.param("id"), await c.req.json(), {
     ipAddress: c.req.header("cf-connecting-ip"),
@@ -47,10 +48,11 @@ app.post("/pay/:id", async (c) => {
   return c.json(toClient(payment));
 });
 
+// While the bank is still deciding, the checkout asks for the latest status.
+app.get("/pay/:id", async (c) => c.json(toClient(await payments.sync(c.req.param("id")))));
+
 // The bank posts the 3-D Secure result here, inside a frame on your checkout.
-app.post("/pay/return", async (c) =>
-  c.html(returnPage(Object.fromEntries(await c.req.formData()))),
-);
+app.post("/pay/return", async (c) => c.html(returnPage(Object.fromEntries(await c.req.formData()))));
 ```
 
 Amounts are integers in the currency's minor unit: `10_000` is 100.00 SAR, `1_500` is 1.500 KWD.
@@ -77,20 +79,20 @@ const checkout = createCheckout({
     fields: { number: "#number", securityCode: "#cvc", expiryMonth: "#month", expiryYear: "#year" },
   }),
   frames: document.querySelector("#three-ds")!,
-  submit: (input) =>
-    fetch(`/pay/${paymentId}`, { method: "POST", body: JSON.stringify(input) }).then((r) =>
-      r.json(),
-    ),
+  submit: (input) => fetch(`/pay/${paymentId}`, { method: "POST", body: JSON.stringify(input) }).then((r) => r.json()),
+  refresh: () => fetch(`/pay/${paymentId}`).then((r) => r.json()),
 });
 
 checkout.subscribe(() => render(checkout.getSnapshot())); // { status, payment, error }
-await checkout.start(await fetch("/pay", { method: "POST" }).then((r) => r.json()));
+checkout.start(await fetch("/pay", { method: "POST" }).then((r) => r.json()));
 payButton.onclick = () => checkout.pay();
 ```
 
 In React, read it with `useSyncExternalStore(checkout.subscribe, checkout.getSnapshot)`; any framework with subscriptions works the same way.
 
 Statuses: `idle` → `loading` → `ready` → `submitting` → `authenticating` / `challenge` → `succeeded` or `failed`.
+
+The checkout's behaviour is one pure function, `update(state, event) → [state, effects]`, exported for tests and custom runners. `createCheckout` runs its effects: mounting fields, rendering frames, calling `submit` and `refresh`.
 
 For Cybersource, use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre.
 
@@ -103,12 +105,11 @@ const store: Store = {
   get: (id) => db.payment.find(id),
   insert: (payment) => db.payment.insert(payment),
   // UPDATE payments SET data = $1, version = $2 WHERE id = $3 AND version = $4
-  update: async (payment, expectedVersion) =>
-    (await db.payment.updateWhere(payment, expectedVersion)) === 1,
+  update: async (payment, expectedVersion) => (await db.payment.updateWhere(payment, expectedVersion)) === 1,
 };
 ```
 
-Before every gateway call the payment is moved to `processing` with that check, so a double click or a retried request gets a `conflict` error instead of a second charge. If the gateway doesn't answer, the payment stays `processing`; call `payments.sync(id)`.
+Before every gateway call the payment is moved to `processing` with that check, so a double click or a retried request gets a `conflict` error instead of a second charge. If the gateway doesn't answer, the payment stays `processing` with `payment.pending` naming the operation, and can't be retried blindly; call `payments.sync(id)` to read what the bank actually did.
 
 Every payment keeps the raw gateway requests and responses in `payment.exchanges` for reconciliation.
 

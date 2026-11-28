@@ -6,6 +6,8 @@ describe("money", () => {
     expect(minorUnits("SAR")).toBe(2);
     expect(minorUnits("kwd")).toBe(3);
     expect(minorUnits("JPY")).toBe(0);
+    expect(minorUnits("VND")).toBe(0);
+    expect(minorUnits("CLP")).toBe(0);
   });
 
   it("formats minor units", () => {

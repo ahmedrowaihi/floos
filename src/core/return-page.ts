@@ -7,9 +7,7 @@
  * ```
  */
 export function returnPage(fields: Record<string, unknown>): string {
-  const data = Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => typeof value === "string"),
-  );
+  const data = Object.fromEntries(Object.entries(fields).filter(([, value]) => typeof value === "string"));
   const json = JSON.stringify({ floos: "return", fields: data }).replace(/</g, "\\u003c");
   return `<!doctype html><meta charset="utf-8"><script>window.top.postMessage(${json}, location.origin)</script>`;
 }

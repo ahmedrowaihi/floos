@@ -1,5 +1,5 @@
 import type { ClientPayment } from "../core/payments.ts";
-import type { NextAction } from "../core/types.ts";
+import type { AdvanceInput, NextAction } from "../core/types.ts";
 import type { CardDriver } from "./driver.ts";
 
 export type { CardDriver } from "./driver.ts";
@@ -20,7 +20,72 @@ export interface CheckoutState {
   error?: string;
 }
 
-type FrameAction = Extract<NextAction, { type: "frame" }>;
+export type FrameAction = Extract<NextAction, { type: "frame" }>;
+
+export type CheckoutEvent =
+  | { type: "received"; payment: ClientPayment }
+  | { type: "mounted" }
+  | { type: "pay" }
+  | { type: "collected"; data: Record<string, unknown> }
+  | { type: "rejected"; error: string }
+  | { type: "resumed"; data: Record<string, unknown> }
+  | { type: "failed"; error: string };
+
+export type CheckoutEffect =
+  | { type: "mount"; data: Record<string, string> }
+  | { type: "collect" }
+  | { type: "submit"; input: AdvanceInput }
+  | { type: "frame"; action: FrameAction }
+  | { type: "clear" }
+  | { type: "refresh" };
+
+const finished = new Set(["authorized", "captured", "partially_refunded", "refunded", "voided"]);
+
+/** The checkout's whole behaviour as a pure function: the next state and the effects to run. */
+export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutState, CheckoutEffect[]] {
+  switch (event.type) {
+    case "received":
+      return receive(event.payment);
+    case "mounted":
+      return state.status === "loading" ? [{ ...state, status: "ready" }, []] : [state, []];
+    case "pay":
+      return state.status === "ready"
+        ? [{ ...state, status: "submitting", error: undefined }, [{ type: "collect" }]]
+        : [state, []];
+    case "collected":
+      return state.status === "submitting" && state.payment
+        ? [state, [{ type: "submit", input: { step: state.payment.step, data: event.data } }]]
+        : [state, []];
+    case "rejected":
+      return state.status === "submitting" ? [{ ...state, status: "ready", error: event.error }, []] : [state, []];
+    case "resumed":
+      return state.payment?.action?.type === "frame" &&
+        (state.status === "authenticating" || state.status === "challenge")
+        ? [
+            { ...state, status: "authenticating" },
+            [{ type: "clear" }, { type: "submit", input: { step: state.payment.step, data: event.data } }],
+          ]
+        : [state, []];
+    case "failed":
+      return [{ ...state, status: "failed", error: event.error }, [{ type: "clear" }]];
+  }
+}
+
+function receive(payment: ClientPayment): [CheckoutState, CheckoutEffect[]] {
+  const error = payment.failure?.message ?? payment.failure?.code;
+  if (finished.has(payment.status)) return [{ status: "succeeded", payment }, [{ type: "clear" }]];
+  if (payment.status === "failed") return [{ status: "failed", payment, error }, [{ type: "clear" }]];
+  if (payment.status === "processing" || !payment.action) {
+    return [{ status: "authenticating", payment }, [{ type: "clear" }, { type: "refresh" }]];
+  }
+  if (payment.action.type === "collect_card") {
+    return [{ status: "loading", payment, error }, [{ type: "mount", data: payment.action.data }]];
+  }
+  return [
+    { status: payment.action.visible ? "challenge" : "authenticating", payment },
+    [{ type: "frame", action: payment.action }],
+  ];
+}
 
 /** Where 3-D Secure frames are rendered. Pass an element, or your own renderer. */
 export interface FrameHost {
@@ -31,105 +96,98 @@ export interface FrameHost {
 export interface CheckoutOptions {
   driver: CardDriver;
   /** Sends `input` to your server, which calls `payments.advance` and returns `toClient(payment)`. */
-  submit: (input: Record<string, unknown>) => Promise<ClientPayment>;
+  submit: (input: AdvanceInput) => Promise<ClientPayment>;
+  /** Asks your server for the latest status (`payments.sync` → `toClient`) while the bank is still deciding. */
+  refresh: () => Promise<ClientPayment>;
   /** Container for 3-D Secure frames: hidden device checks and the visible bank challenge. */
   frames: HTMLElement | FrameHost;
+  refreshIntervalMs?: number;
 }
 
 export interface Checkout {
   subscribe(listener: () => void): () => void;
   getSnapshot(): CheckoutState;
-  /** Begins (or resumes after a reload) the payment returned by `payments.create`. */
-  start(payment: ClientPayment): Promise<void>;
+  /** Begins, or resumes after a reload, the payment returned by `payments.create`. */
+  start(payment: ClientPayment): void;
   /** Tokenizes the card fields and continues the payment. */
-  pay(): Promise<void>;
+  pay(): void;
   destroy(): void;
 }
 
-/** A framework-free checkout store. Read it with `useSyncExternalStore`, a Svelte store, or plain callbacks. */
+/** Runs `update` and its effects. Read it with `useSyncExternalStore`, a Svelte store, or plain callbacks. */
 export function createCheckout(options: CheckoutOptions): Checkout {
   const frames = "render" in options.frames ? options.frames : elementFrames(options.frames);
   const listeners = new Set<() => void>();
-  const cleanups = new Set<() => void>();
+  const stops = new Set<() => void>();
   let state: CheckoutState = { status: "idle" };
 
-  function set(next: Partial<CheckoutState>) {
-    state = { ...state, ...next };
+  function dispatch(event: CheckoutEvent): void {
+    const [next, effects] = update(state, event);
+    state = next;
     for (const listener of listeners) listener();
+    for (const effect of effects) run(effect);
   }
 
-  async function send(input: Record<string, unknown>) {
-    try {
-      await handle(await options.submit(input));
-    } catch (error) {
-      frames.clear();
-      set({ status: "failed", error: message(error) });
-    }
-  }
-
-  async function handle(payment: ClientPayment): Promise<void> {
-    set({ payment, error: payment.failure?.message ?? payment.failure?.code });
-    if (payment.status === "failed") {
-      frames.clear();
-      return set({ status: "failed" });
-    }
-    if (payment.status !== "requires_action" || !payment.action) {
-      frames.clear();
-      return set({ status: payment.status === "processing" ? "authenticating" : "succeeded" });
-    }
-
-    const action = payment.action;
-    if (action.type === "collect_card") {
-      set({ status: "loading" });
-      await options.driver.mount(action.data);
-      return set({ status: "ready" });
-    }
-
-    frames.render(action);
-    const resume = action.resume;
-    if (resume === "now") return send({});
-    if (resume === "return") {
-      set({ status: "challenge" });
-      const fields = await waitForMessage((event) =>
-        event.origin === location.origin && event.data?.floos === "return"
-          ? (event.data.fields ?? {})
-          : undefined,
-      );
-      frames.clear();
-      set({ status: "authenticating" });
-      return send(fields);
-    }
-    set({ status: "authenticating" });
-    await waitForMessage(
-      (event) => (event.origin === resume.origin ? true : undefined),
-      resume.timeoutMs,
+  function attempt(
+    work: () => Promise<CheckoutEvent>,
+    onError: (error: string) => CheckoutEvent = (error) => ({ type: "failed", error }),
+  ) {
+    work().then(dispatch, (error: unknown) =>
+      dispatch(onError(error instanceof Error ? error.message : String(error))),
     );
-    return send({});
   }
 
-  function waitForMessage<T>(
-    match: (event: MessageEvent) => T | undefined,
-    timeoutMs?: number,
-  ): Promise<T | undefined> {
-    return new Promise((resolve) => {
-      const done = (value: T | undefined) => {
-        cleanup();
-        resolve(value);
-      };
-      const onMessage = (event: MessageEvent) => {
-        const value = match(event);
-        if (value !== undefined) done(value);
-      };
-      const timer =
-        timeoutMs === undefined ? undefined : setTimeout(() => done(undefined), timeoutMs);
-      const cleanup = () => {
-        clearTimeout(timer);
-        removeEventListener("message", onMessage);
-        cleanups.delete(cleanup);
-      };
-      addEventListener("message", onMessage);
-      cleanups.add(cleanup);
-    });
+  function run(effect: CheckoutEffect): void {
+    switch (effect.type) {
+      case "mount":
+        return attempt(async () => (await options.driver.mount(effect.data), { type: "mounted" }));
+      case "collect":
+        return attempt(
+          async () => ({
+            type: "collected",
+            data: { ...(await options.driver.collect()), browser: browserInfo() },
+          }),
+          (error) => ({ type: "rejected", error }),
+        );
+      case "submit":
+        return attempt(async () => ({
+          type: "received",
+          payment: await options.submit(effect.input),
+        }));
+      case "refresh":
+        return later(options.refreshIntervalMs ?? 3000, () =>
+          attempt(async () => ({ type: "received", payment: await options.refresh() })),
+        );
+      case "frame":
+        frames.render(effect.action);
+        return resume(effect.action.resume);
+      case "clear":
+        for (const stop of stops) stop();
+        return frames.clear();
+    }
+  }
+
+  function resume(when: FrameAction["resume"]): void {
+    if (when === "now") return dispatch({ type: "resumed", data: {} });
+    if (when === "return") {
+      return listen((event) => {
+        if (event.origin === location.origin && event.data?.floos === "return")
+          dispatch({ type: "resumed", data: event.data.fields ?? {} });
+      });
+    }
+    const done = () => dispatch({ type: "resumed", data: {} });
+    later(when.timeoutMs, done);
+    listen((event) => event.origin === when.origin && done());
+  }
+
+  function listen(onMessage: (event: MessageEvent) => void): void {
+    addEventListener("message", onMessage);
+    stops.add(() => removeEventListener("message", onMessage));
+  }
+
+  function later(ms: number, callback: () => void): void {
+    const timer = setTimeout(callback, ms);
+    stops.add(() => clearTimeout(timer));
   }
 
   return {
@@ -138,35 +196,14 @@ export function createCheckout(options: CheckoutOptions): Checkout {
       return () => listeners.delete(listener);
     },
     getSnapshot: () => state,
-    async start(payment) {
-      try {
-        await handle(payment);
-      } catch (error) {
-        set({ status: "failed", error: message(error) });
-      }
-    },
-    async pay() {
-      if (state.status !== "ready") return;
-      set({ status: "submitting", error: undefined });
-      let input: Record<string, unknown>;
-      try {
-        input = await options.driver.collect();
-      } catch (error) {
-        return set({ status: "ready", error: message(error) });
-      }
-      await send({ ...input, browser: browserInfo() });
-    },
+    start: (payment) => dispatch({ type: "received", payment }),
+    pay: () => dispatch({ type: "pay" }),
     destroy() {
-      for (const cleanup of cleanups) cleanup();
-      frames.clear();
+      run({ type: "clear" });
       options.driver.destroy?.();
       listeners.clear();
     },
   };
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function browserInfo(): Record<string, unknown> {
@@ -184,20 +221,13 @@ function browserInfo(): Record<string, unknown> {
 export function elementFrames(container: HTMLElement): FrameHost {
   return {
     render(action) {
-      container.replaceChildren();
       const frame = document.createElement("iframe");
       frame.name = `floos-${crypto.randomUUID()}`;
       frame.dataset.floosFrame = action.visible ? "challenge" : "hidden";
       frame.style.border = "0";
-      if (action.visible) {
-        frame.width = String(action.size?.width ?? "100%");
-        frame.height = String(action.size?.height ?? 600);
-      } else {
-        frame.width = frame.height = "0";
-        frame.style.position = "absolute";
-      }
-      container.append(frame);
-
+      frame.width = action.visible ? String(action.size?.width ?? "100%") : "0";
+      frame.height = action.visible ? String(action.size?.height ?? 600) : "0";
+      container.replaceChildren(frame);
       if ("html" in action.content) {
         frame.srcdoc = action.content.html;
         return;
@@ -206,13 +236,11 @@ export function elementFrames(container: HTMLElement): FrameHost {
       form.method = "POST";
       form.action = action.content.url;
       form.target = frame.name;
-      for (const [name, value] of Object.entries(action.content.fields)) {
-        const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = name;
-        input.value = value;
-        form.append(input);
-      }
+      form.append(
+        ...Object.entries(action.content.fields).map(([name, value]) =>
+          Object.assign(document.createElement("input"), { type: "hidden", name, value }),
+        ),
+      );
       container.append(form);
       form.submit();
       form.remove();

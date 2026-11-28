@@ -24,19 +24,14 @@ export function memoryStore(): Store & { payments: Map<string, Payment> } {
 export interface FakeGatewayOptions {
   /** Called for each `advance`; defaults to approving the payment. */
   advance?: (payment: Payment, input: Record<string, unknown>) => Step | Promise<Step>;
-  outcome?: (
-    operation: "capture" | "refund" | "void",
-    payment: Payment,
-    amount?: number,
-  ) => Outcome;
+  outcome?: (operation: "capture" | "refund" | "void", payment: Payment, amount?: number) => Outcome;
 }
 
 /** A gateway that never leaves the process: collect card, then approve or decline. */
 export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls: string[] } {
   const calls: string[] = [];
-  const approve = (payment: Payment): Step => ({
-    status: payment.capture === "auto" ? "captured" : "authorized",
-  });
+  const approve = (payment: Payment): Step =>
+    payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
   return {
     name: "fake",
     calls,
@@ -66,7 +61,7 @@ export function fakeGateway(options: FakeGatewayOptions = {}): Gateway & { calls
     },
     async retrieve(payment) {
       calls.push("retrieve");
-      return { status: payment.status === "processing" ? approve(payment).status : payment.status };
+      return payment.status === "processing" ? approve(payment) : { status: payment.status };
     },
   };
 }

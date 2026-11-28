@@ -41,9 +41,7 @@ export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
           },
           callbacks: {
             initialized: (response: MpgsFormResponse) =>
-              response.status === "ok"
-                ? resolve()
-                : reject(new Error(`MPGS fields failed: ${response.status}`)),
+              response.status === "ok" ? resolve() : reject(new Error(`MPGS fields failed: ${response.status}`)),
             formSessionUpdate: (response: MpgsFormResponse) => pending?.resolve(response),
           },
         });

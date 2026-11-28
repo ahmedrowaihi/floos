@@ -3,6 +3,12 @@ import { createPayments } from "../core/payments.ts";
 import { memoryStore, mockFetch } from "../testing/index.ts";
 import type { Route } from "../testing/index.ts";
 import { cybersource, cybersourceHost, signRequest } from "./index.ts";
+import type { Payments } from "../core/payments.ts";
+import type { RequestContext } from "../core/types.ts";
+
+async function step(payments: Payments, id: string, data: Record<string, unknown> = {}, context?: RequestContext) {
+  return payments.advance(id, { step: (await payments.get(id)).version, data }, context);
+}
 
 const credentials = {
   merchantId: "floos_test",
@@ -25,9 +31,7 @@ describe("signRequest", () => {
     );
     const [header, claims, signature] = token.split(".") as [string, string, string];
     expect(decode(header)).toEqual({ alg: "HS256", kid: "key-1", typ: "JWT" });
-    const digest = new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)),
-    );
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
     expect(decode(claims)).toMatchObject({
       iat: 1_700_000_000,
       exp: 1_700_000_120,
@@ -48,15 +52,10 @@ describe("signRequest", () => {
       ["verify"],
     );
     const raw = Uint8Array.from(
-      atob(
-        signature.replaceAll("-", "+").replaceAll("_", "/") +
-          "=".repeat((4 - (signature.length % 4)) % 4),
-      ),
+      atob(signature.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (signature.length % 4)) % 4)),
       (c) => c.charCodeAt(0),
     );
-    expect(
-      await crypto.subtle.verify("HMAC", key, raw, new TextEncoder().encode(`${header}.${claims}`)),
-    ).toBe(true);
+    expect(await crypto.subtle.verify("HMAC", key, raw, new TextEncoder().encode(`${header}.${claims}`))).toBe(true);
   });
 
   it("omits the digest when there is no body", async () => {
@@ -74,8 +73,7 @@ describe("cybersource", () => {
 
   function setup(payments: Route) {
     const fetch = mockFetch((req) => {
-      if (req.path === "/microform/v2/sessions")
-        return { status: 201, body: "header.payload.signature" };
+      if (req.path === "/microform/v2/sessions") return { status: 201, body: "header.payload.signature" };
       if (req.path === "/risk/v1/authentication-setups") {
         return {
           status: 201,
@@ -113,9 +111,7 @@ describe("cybersource", () => {
   });
 
   it("collects the card, device data, then authorizes frictionlessly", async () => {
-    const { fetch, payments } = setup((req) =>
-      req.path === "/pts/v2/payments" ? authorized : undefined,
-    );
+    const { fetch, payments } = setup((req) => (req.path === "/pts/v2/payments" ? authorized : undefined));
     const created = await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     expect(created.action).toEqual({
       type: "collect_card",
@@ -124,7 +120,7 @@ describe("cybersource", () => {
     });
     expect(fetch.requests[0]!.headers.authorization).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
 
-    const device = await payments.advance(id, {
+    const device = await step(payments, id, {
       transientToken: "tt-1",
       browser: { screenWidth: 1280 },
     });
@@ -135,7 +131,7 @@ describe("cybersource", () => {
       resume: { origin: "https://centinelapistag.cardinalcommerce.com", timeoutMs: 10_000 },
     });
 
-    expect(await payments.advance(id, {}, { ipAddress: "1.2.3.4" })).toMatchObject({
+    expect(await step(payments, id, {}, { ipAddress: "1.2.3.4" })).toMatchObject({
       status: "captured",
       state: { paymentId: "csid-1" },
     });
@@ -170,15 +166,15 @@ describe("cybersource", () => {
       return authorized;
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
-    await payments.advance(id, { transientToken: "tt-1" });
-    const challenge = await payments.advance(id, {});
+    await step(payments, id, { transientToken: "tt-1" });
+    const challenge = await step(payments, id, {});
     expect(challenge.action).toEqual({
       type: "frame",
       visible: true,
       content: { url: "https://acs.example/challenge", fields: { JWT: "stepup-jwt", MD: id } },
       resume: "return",
     });
-    expect(await payments.advance(id, { TransactionId: "spoofed" })).toMatchObject({
+    expect(await step(payments, id, { TransactionId: "spoofed" })).toMatchObject({
       status: "authorized",
     });
     expect(fetch.requests.at(-1)!.body).toMatchObject({
@@ -201,8 +197,8 @@ describe("cybersource", () => {
         : undefined,
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    await payments.advance(id, { transientToken: "tt-1" });
-    expect(await payments.advance(id, {})).toMatchObject({
+    await step(payments, id, { transientToken: "tt-1" });
+    expect(await step(payments, id, {})).toMatchObject({
       status: "failed",
       failure: { code: "insufficient_fund" },
     });
@@ -220,8 +216,8 @@ describe("cybersource", () => {
       return undefined;
     });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
-    await payments.advance(id, { transientToken: "tt-1" });
-    await payments.advance(id, {});
+    await step(payments, id, { transientToken: "tt-1" });
+    await step(payments, id, {});
     await payments.capture(id, 7_500);
     expect(await payments.refund(id, 2_500)).toMatchObject({
       status: "partially_refunded",
@@ -232,9 +228,22 @@ describe("cybersource", () => {
     });
   });
 
+  it("keeps an authorization when the status lookup is down", async () => {
+    const { payments } = setup((req) => {
+      if (req.path === "/pts/v2/payments") return authorized;
+      if (req.path === "/tss/v2/transactions/csid-1") return { status: 503, body: {} };
+      return undefined;
+    });
+    await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
+    await step(payments, id, { transientToken: "tt-1" });
+    await step(payments, id);
+    await expect(payments.sync(id)).rejects.toMatchObject({ code: "gateway_error" });
+    expect(await payments.get(id)).toMatchObject({ status: "authorized" });
+  });
+
   it("requires a transient token from the card fields", async () => {
     const { payments } = setup(() => undefined);
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    await expect(payments.advance(id, {})).rejects.toMatchObject({ code: "gateway_error" });
+    await expect(step(payments, id, {})).rejects.toMatchObject({ code: "gateway_error" });
   });
 });

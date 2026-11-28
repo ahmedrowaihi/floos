@@ -17,6 +17,6 @@ export default defineConfig({
     attw: { profile: "esm-only" },
   },
   lint: { options: { typeAware: true, typeCheck: true } },
-  fmt: { ignorePatterns: ["dist/**", "pnpm-lock.yaml"] },
+  fmt: { printWidth: 120, ignorePatterns: ["dist/**", "pnpm-lock.yaml"] },
   test: { include: ["src/**/*.test.ts"] },
 });
