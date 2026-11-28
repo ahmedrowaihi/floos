@@ -111,6 +111,33 @@ describe("createPayments", () => {
     expect(await advancing).toMatchObject({ status: "captured", pending: undefined });
   });
 
+  it("lets the checkout poll once the gateway answered that it's still processing", async () => {
+    const { payments } = setup(fakeGateway({ advance: () => ({ status: "processing" }) }));
+    const { id } = await payments.create(order);
+    expect(await step(payments, id)).toMatchObject({ status: "processing", pending: undefined });
+    expect(await payments.sync(id)).toMatchObject({ status: "captured" });
+  });
+
+  it("guards a retried capture even when the previous attempt failed", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let attempts = 0;
+    const gateway = {
+      ...fakeGateway(),
+      capture: async () =>
+        attempts++ === 0 ? { ok: false, failure: { code: "system_error" } } : (await gate, { ok: true }),
+    };
+    const { payments } = setup(gateway);
+    const { id } = await payments.create({ ...order, capture: "manual" });
+    await step(payments, id);
+    expect(await payments.capture(id)).toMatchObject({ status: "authorized", failure: { code: "system_error" } });
+    const capturing = payments.capture(id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await expect(payments.sync(id)).rejects.toMatchObject({ code: "conflict" });
+    release();
+    expect(await capturing).toMatchObject({ status: "captured", failure: undefined });
+  });
+
   it("voids an authorization", async () => {
     const { payments } = setup();
     const { id } = await payments.create({ ...order, capture: "manual" });

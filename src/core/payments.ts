@@ -94,6 +94,7 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
     const claimed = await save(payment, {
       status: "processing",
       pending: { ...pending, startedAt: new Date().toISOString() },
+      failure: undefined,
     });
     let step: Step;
     try {
@@ -226,7 +227,7 @@ function applyStep(payment: Payment, step: Step): Partial<Payment> {
     state: { ...payment.state, ...step.state },
     action: step.status === "requires_action" ? step.action : undefined,
     failure: step.failure,
-    pending: step.status === "processing" ? payment.pending : undefined,
+    pending: undefined,
     capturedAmount:
       step.capturedAmount ??
       (step.status === "captured" && !payment.capturedAmount ? payment.amount : payment.capturedAmount),
