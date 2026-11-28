@@ -42,7 +42,6 @@ export async function signRequest(
     "request-resource-path": request.path,
     "v-c-jwt-version": "2",
     "v-c-merchant-id": credentials.merchantId,
-    // JSON.stringify drops both when there is no body.
     digest,
     digestAlgorithm: digest && "SHA-256",
   };

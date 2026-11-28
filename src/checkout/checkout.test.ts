@@ -10,12 +10,12 @@ const base: ClientPayment = {
   amount: 10_000,
   currency: "SAR",
 };
-const collect: ClientPayment = {
-  ...base,
-  action: { type: "collect_card", gateway: "fake", data: { token: "t" } },
-};
-const challenge: ClientPayment = {
-  ...base,
+function payment(changes: Partial<ClientPayment>): ClientPayment {
+  return Object.assign({}, base, changes);
+}
+
+const collect = payment({ action: { type: "collect_card", gateway: "fake", data: { token: "t" } } });
+const challenge = payment({
   step: 3,
   action: {
     type: "frame",
@@ -23,7 +23,7 @@ const challenge: ClientPayment = {
     content: { url: "https://acs.example", fields: { JWT: "j" } },
     resume: "return",
   },
-};
+});
 
 describe("update", () => {
   it("tracks what the hosted fields report and the detected brand", () => {
@@ -78,7 +78,7 @@ describe("update", () => {
   });
 
   it("ignores a late frame message once the payment moved on", () => {
-    const done: CheckoutState = { status: "succeeded", fields: {}, payment: { ...base, status: "captured" } };
+    const done: CheckoutState = { status: "succeeded", fields: {}, payment: payment({ status: "captured" }) };
     expect(update(done, { type: "resumed", data: {} })).toEqual([done, []]);
   });
 
@@ -86,20 +86,20 @@ describe("update", () => {
     expect(
       update(
         { status: "authenticating", fields: {} },
-        { type: "received", payment: { ...base, status: "processing" } },
+        { type: "received", payment: payment({ status: "processing" }) },
       )[1],
     ).toEqual([{ type: "clear" }, { type: "refresh" }]);
   });
 
   it("finishes on success or decline", () => {
     expect(
-      update({ status: "idle", fields: {} }, { type: "received", payment: { ...base, status: "authorized" } })[0]
+      update({ status: "idle", fields: {} }, { type: "received", payment: payment({ status: "authorized" }) })[0]
         .status,
     ).toBe("succeeded");
     expect(
       update(
         { status: "idle", fields: {} },
-        { type: "received", payment: { ...base, status: "failed", failure: { code: "declined" } } },
+        { type: "received", payment: payment({ status: "failed", failure: { code: "declined" } }) },
       )[0],
     ).toMatchObject({ status: "failed", fields: {}, error: "declined" });
   });
@@ -107,12 +107,11 @@ describe("update", () => {
 
 describe("createCheckout", () => {
   it("runs the effects through a hidden frame to success", async () => {
-    const hidden: ClientPayment = {
-      ...base,
+    const hidden = payment({
       step: 2,
       action: { type: "frame", visible: false, content: { html: "<p>" }, resume: "now" },
-    };
-    const responses = [hidden, { ...base, status: "captured" as const }];
+    });
+    const responses = [hidden, payment({ status: "captured" })];
     const inputs: Array<unknown> = [];
     const frames: Array<string> = [];
     const checkout = createCheckout({
@@ -160,15 +159,22 @@ describe("view", () => {
   it("allows paying once the fields are mounted and none reports an error", () => {
     expect(view(ready)).toMatchObject({ canPay: true, busy: false, done: false });
     const invalid: CheckoutState = {
-      ...ready,
+      status: "ready",
+      payment: collect,
       fields: { number: { empty: false, valid: false, focused: false, error: "invalid_value" } },
     };
     expect(view(invalid).canPay).toBe(false);
   });
 
   it("is busy while the bank decides and done once it has", () => {
-    expect(view({ ...ready, status: "authenticating" })).toMatchObject({ canPay: false, busy: true });
-    expect(view({ ...ready, status: "challenge" })).toMatchObject({ busy: false, challenge: true });
-    expect(view({ ...ready, status: "failed", error: "declined" })).toMatchObject({ done: true, error: "declined" });
+    expect(view({ payment: collect, fields: {}, status: "authenticating" })).toMatchObject({
+      canPay: false,
+      busy: true,
+    });
+    expect(view({ payment: collect, fields: {}, status: "challenge" })).toMatchObject({ busy: false, challenge: true });
+    expect(view({ payment: collect, fields: {}, status: "failed", error: "declined" })).toMatchObject({
+      done: true,
+      error: "declined",
+    });
   });
 });

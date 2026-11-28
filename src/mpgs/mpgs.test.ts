@@ -42,6 +42,26 @@ const available = {
   transaction: { authenticationStatus: "AUTHENTICATION_AVAILABLE" },
 };
 const approved = { result: "SUCCESS", response: { gatewayCode: "APPROVED" }, order };
+const payTransaction = Object.assign({}, approved, { transaction: { id: "pay-1", type: "PAYMENT" } });
+
+function orderLookup(refunded: number, transactions: Array<JsonObject>) {
+  return {
+    body: Object.assign({}, order, {
+      totalCapturedAmount: 100,
+      totalRefundedAmount: refunded,
+      transaction: transactions,
+    }),
+  };
+}
+
+function answering(path: string, body: unknown): Route {
+  return (req) => {
+    if (req.path === path) {
+      return { body };
+    }
+    return frictionless(req);
+  };
+}
 const frictionless: Route = (req) => {
   if (req.path === tx("auth-1") && req.body.apiOperation === "INITIATE_AUTHENTICATION") {
     return { body: available };
@@ -62,6 +82,17 @@ const frictionless: Route = (req) => {
 };
 
 describe("mpgs", () => {
+  it("refuses a gateway URL without https", () => {
+    expect(() =>
+      mpgs({
+        merchantId: "m",
+        password: "p",
+        baseUrl: "http://gateway.example",
+        returnUrl: "https://shop.example/r",
+      }),
+    ).toThrow("https");
+  });
+
   it("opens a session for the order and returns the card-field script", async () => {
     const { fetch, payments } = setup(() => undefined);
     const payment = await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
@@ -102,7 +133,7 @@ describe("mpgs", () => {
     const { payments } = setup((req) => {
       if (req.method === "PUT" && req.body.apiOperation === "INITIATE_AUTHENTICATION") {
         return {
-          body: { ...available, authentication: { redirect: { html: "<form id=method></form>" } } },
+          body: Object.assign({}, available, { authentication: { redirect: { html: "<form id=method></form>" } } }),
         };
       }
       if (req.method === "PUT" && req.body.apiOperation === "AUTHENTICATE_PAYER") {
@@ -138,8 +169,8 @@ describe("mpgs", () => {
   });
 
   it("fails when the gateway answers for a different amount", async () => {
-    const { payments } = setup((req) =>
-      req.path === tx("pay-1") ? { body: { ...approved, order: { ...order, amount: 1 } } } : frictionless(req),
+    const { payments } = setup(
+      answering(tx("pay-1"), Object.assign({}, approved, { order: Object.assign({}, order, { amount: 1 }) })),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     expect(await step(payments, id, {})).toMatchObject({
@@ -149,10 +180,8 @@ describe("mpgs", () => {
   });
 
   it("records a decline", async () => {
-    const { payments } = setup((req) =>
-      req.path === tx("pay-1")
-        ? { body: { result: "FAILURE", response: { gatewayCode: "INSUFFICIENT_FUNDS" } } }
-        : frictionless(req),
+    const { payments } = setup(
+      answering(tx("pay-1"), { result: "FAILURE", response: { gatewayCode: "INSUFFICIENT_FUNDS" } }),
     );
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     expect(await step(payments, id, {})).toMatchObject({
@@ -162,9 +191,12 @@ describe("mpgs", () => {
   });
 
   it("authorizes, captures, refunds and voids with new transaction ids", async () => {
-    const { fetch, payments } = setup((req) =>
-      /\/transaction\/(capture|refund|void)-\d$/.test(req.path) ? { body: { result: "SUCCESS" } } : frictionless(req),
-    );
+    const { fetch, payments } = setup((req) => {
+      if (/\/transaction\/(capture|refund|void)-\d+$/.test(req.path)) {
+        return { body: { result: "SUCCESS" } };
+      }
+      return frictionless(req);
+    });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
     expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     expect(fetch.requests.at(-1)!.body.apiOperation).toBe("AUTHORIZE");
@@ -181,9 +213,12 @@ describe("mpgs", () => {
   });
 
   it("voids an authorization by targeting the authorize transaction", async () => {
-    const { fetch, payments } = setup((req) =>
-      /\/void-\d+$/.test(req.path) ? { body: { result: "SUCCESS" } } : frictionless(req),
-    );
+    const { fetch, payments } = setup((req) => {
+      if (/\/void-\d+$/.test(req.path)) {
+        return { body: { result: "SUCCESS" } };
+      }
+      return frictionless(req);
+    });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR", capture: "manual" });
     await step(payments, id, {});
     expect(await payments.void(id)).toMatchObject({ status: "voided" });
@@ -201,13 +236,7 @@ describe("mpgs", () => {
         throw new Error("socket hang up");
       }
       if (req.method === "GET" && req.path === `${base}/order/${id}`) {
-        return {
-          body: {
-            ...order,
-            totalCapturedAmount: 100,
-            transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
-          },
-        };
+        return orderLookup(0, [payTransaction]);
       }
       return frictionless(req);
     });
@@ -228,17 +257,7 @@ describe("mpgs recovery", () => {
         return { body: { result: "PENDING" } };
       }
       if (req.method === "GET" && req.path === `${base}/order/${id}`) {
-        return {
-          body: {
-            ...order,
-            totalCapturedAmount: 100,
-            totalRefundedAmount: 0,
-            transaction: [
-              { ...approved, transaction: { id: "pay-1", type: "PAYMENT" } },
-              { result: "PENDING", transaction: { id: "refund-3", type: "REFUND" } },
-            ],
-          },
-        };
+        return orderLookup(0, [payTransaction, { result: "PENDING", transaction: { id: "refund-3", type: "REFUND" } }]);
       }
       return frictionless(req);
     });
@@ -251,7 +270,12 @@ describe("mpgs recovery", () => {
   });
 
   it("keeps a refund pending when MPGS doesn't say whether it went through", async () => {
-    const { payments } = setup((req) => (isRefund(req.path) ? { body: null } : frictionless(req)));
+    const { payments } = setup((req) => {
+      if (isRefund(req.path)) {
+        return { body: null };
+      }
+      return frictionless(req);
+    });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     await step(payments, id, {});
     await expect(payments.refund(id, 4000)).rejects.toMatchObject({ code: "gateway_error" });
@@ -262,21 +286,14 @@ describe("mpgs recovery", () => {
   });
 
   it("syncs a refund whose response was lost instead of reopening it", async () => {
-    let refunded = false;
+    let refunded = 0;
     const { fetch, payments } = setup((req) => {
       if (isRefund(req.path)) {
-        refunded = true;
+        refunded = 40;
         throw new Error("socket hang up");
       }
       if (req.method === "GET" && req.path === `${base}/order/${id}`) {
-        return {
-          body: {
-            ...order,
-            totalCapturedAmount: 100,
-            totalRefundedAmount: refunded ? 40 : 0,
-            transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
-          },
-        };
+        return orderLookup(refunded, [payTransaction]);
       }
       return frictionless(req);
     });
@@ -297,40 +314,15 @@ describe("mpgs recovery", () => {
   });
 
   it("accepts a sync after the payment is captured", async () => {
-    const { payments } = setup((req) =>
-      req.method === "GET" && req.path === `${base}/order/${id}`
-        ? {
-            body: {
-              ...order,
-              totalCapturedAmount: 100,
-              transaction: [{ ...approved, transaction: { id: "pay-1", type: "PAYMENT" } }],
-            },
-          }
-        : frictionless(req),
-    );
+    const { payments } = setup((req) => {
+      if (req.method === "GET" && req.path === `${base}/order/${id}`) {
+        return orderLookup(0, [payTransaction]);
+      }
+      return frictionless(req);
+    });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     await step(payments, id);
     expect(await payments.sync(id)).toMatchObject({ status: "captured", capturedAmount: 10_000 });
-  });
-
-  it("rejects a stale step from a repeated browser request", async () => {
-    const { payments } = setup(frictionless);
-    const created = await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
-    await payments.advance(id, { step: created.version });
-    await expect(payments.advance(id, { step: created.version })).rejects.toMatchObject({
-      code: expect.stringMatching(/conflict|invalid_state/),
-    });
-  });
-
-  it("refuses a gateway URL without https", () => {
-    expect(() =>
-      mpgs({
-        merchantId: "m",
-        password: "p",
-        baseUrl: "http://gateway.example",
-        returnUrl: "https://shop.example/r",
-      }),
-    ).toThrow("https");
   });
 });
 

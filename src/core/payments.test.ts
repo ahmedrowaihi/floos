@@ -15,6 +15,7 @@ function setup(gateway = fakeGateway()) {
 }
 
 const order = { orderId: "order-1", amount: 10_000, currency: "sar" };
+const manualOrder = { orderId: "order-1", amount: 10_000, currency: "sar", capture: "manual" as const };
 
 describe("createPayments", () => {
   it("creates a payment that asks the browser for a card", async () => {
@@ -68,6 +69,20 @@ describe("createPayments", () => {
     expect(gateway.calls.filter((call) => call === "advance")).toHaveLength(1);
   });
 
+  it("rejects a step the browser already sent once the payment moved on", async () => {
+    const gateway = fakeGateway({
+      advance: () => ({
+        status: "requires_action",
+        action: { type: "frame", visible: true, content: { html: "<p>" }, resume: "return" },
+      }),
+    });
+    const { payments } = setup(gateway);
+    const created = await payments.create(order);
+    await payments.advance(created.id, { step: created.version });
+    await expect(payments.advance(created.id, { step: created.version })).rejects.toMatchObject({ code: "conflict" });
+    expect(gateway.calls.filter((call) => call === "advance")).toHaveLength(1);
+  });
+
   it("rejects steps that don't fit the current status", async () => {
     const { payments } = setup();
     const { id } = await payments.create(order);
@@ -79,7 +94,7 @@ describe("createPayments", () => {
 
   it("captures part of an authorization, then refunds in parts", async () => {
     const { payments } = setup();
-    const { id } = await payments.create({ ...order, capture: "manual" });
+    const { id } = await payments.create(manualOrder);
     expect(await step(payments, id, {})).toMatchObject({ status: "authorized" });
     await expect(payments.capture(id, 20_000)).rejects.toMatchObject({ code: "invalid_input" });
     expect(await payments.capture(id, 8000)).toMatchObject({
@@ -130,13 +145,18 @@ describe("createPayments", () => {
       release = resolve;
     });
     let attempts = 0;
-    const gateway = {
-      ...fakeGateway(),
-      capture: async () =>
-        attempts++ === 0 ? { ok: false, failure: { code: "system_error" } } : (await gate, { ok: true }),
-    };
+    const gateway = Object.assign(fakeGateway(), {
+      async capture() {
+        attempts += 1;
+        if (attempts === 1) {
+          return { ok: false, failure: { code: "system_error" } };
+        }
+        await gate;
+        return { ok: true };
+      },
+    });
     const { payments } = setup(gateway);
-    const { id } = await payments.create({ ...order, capture: "manual" });
+    const { id } = await payments.create(manualOrder);
     await step(payments, id);
     expect(await payments.capture(id)).toMatchObject({ status: "authorized", failure: { code: "system_error" } });
     const capturing = payments.capture(id);
@@ -150,7 +170,7 @@ describe("createPayments", () => {
 
   it("voids an authorization", async () => {
     const { payments } = setup();
-    const { id } = await payments.create({ ...order, capture: "manual" });
+    const { id } = await payments.create(manualOrder);
     await step(payments, id, {});
     expect(await payments.void(id)).toMatchObject({ status: "voided" });
   });
@@ -158,7 +178,12 @@ describe("createPayments", () => {
   it("keeps the status when the gateway rejects a refund", async () => {
     const { payments } = setup(
       fakeGateway({
-        outcome: (op) => (op === "refund" ? { ok: false, failure: { code: "refund_limit" } } : { ok: true }),
+        outcome: (op) => {
+          if (op === "refund") {
+            return { ok: false, failure: { code: "refund_limit" } };
+          }
+          return { ok: true };
+        },
       }),
     );
     const { id } = await payments.create(order);

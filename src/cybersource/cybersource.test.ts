@@ -42,7 +42,7 @@ describe("signRequest", () => {
       "request-resource-path": "/pts/v2/payments",
       "v-c-jwt-version": "2",
       "v-c-merchant-id": "floos_test",
-      digest: btoa(String.fromCharCode(...digest)),
+      digest: btoa(Array.from(digest, (byte) => String.fromCharCode(byte)).join("")),
       digestAlgorithm: "SHA-256",
     });
     const key = await crypto.subtle.importKey(
@@ -93,7 +93,9 @@ describe("cybersource", () => {
       return payments(req);
     });
     const gateway = cybersource({
-      ...credentials,
+      merchantId: credentials.merchantId,
+      keyId: credentials.keyId,
+      sharedSecret: credentials.sharedSecret,
       environment: "test",
       region: "sa",
       returnUrl: "https://shop.example/pay/return",
@@ -114,7 +116,12 @@ describe("cybersource", () => {
   });
 
   it("collects the card, device data, then authorizes frictionlessly", async () => {
-    const { fetch, payments } = setup((req) => (req.path === "/pts/v2/payments" ? authorized : undefined));
+    const { fetch, payments } = setup((req) => {
+      if (req.path === "/pts/v2/payments") {
+        return authorized;
+      }
+      return undefined;
+    });
     const created = await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     expect(created.action).toEqual({
       type: "collect_card",
@@ -189,18 +196,15 @@ describe("cybersource", () => {
   });
 
   it("records a decline", async () => {
-    const { payments } = setup((req) =>
-      req.path === "/pts/v2/payments"
-        ? {
-            status: 201,
-            body: {
-              id: "csid-1",
-              status: "DECLINED",
-              errorInformation: { reason: "INSUFFICIENT_FUND" },
-            },
-          }
-        : undefined,
-    );
+    const { payments } = setup((req) => {
+      if (req.path !== "/pts/v2/payments") {
+        return undefined;
+      }
+      return {
+        status: 201,
+        body: { id: "csid-1", status: "DECLINED", errorInformation: { reason: "INSUFFICIENT_FUND" } },
+      };
+    });
     await payments.create({ orderId: "o1", amount: 10_000, currency: "SAR" });
     await step(payments, id, { transientToken: "tt-1" });
     expect(await step(payments, id, {})).toMatchObject({

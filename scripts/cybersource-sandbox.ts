@@ -20,7 +20,10 @@ const payments = createPayments({
 });
 
 const payment = await payments.create({ orderId: "sandbox-1", amount: 10_000, currency: "SAR" });
-const context = payment.action?.type === "collect_card" ? payment.action.data.captureContext : undefined;
+let context: string | undefined;
+if (payment.action?.type === "collect_card") {
+  context = payment.action.data.captureContext;
+}
 const claims = context && JSON.parse(atob(context.split(".")[1]!.replaceAll("-", "+").replaceAll("_", "/")));
 console.log({
   status: payment.status,

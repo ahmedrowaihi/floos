@@ -37,7 +37,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const id = /^\/pay\/(pay_\w+)$/.exec(pathname)?.[1];
 
   if (req.method === "GET" && (pathname === "/" || pathname.startsWith("/dist/"))) {
-    const file = pathname === "/" ? "examples/mpgs-demo/index.html" : pathname.slice(1);
+    let file = pathname.slice(1);
+    if (pathname === "/") {
+      file = "examples/mpgs-demo/index.html";
+    }
     const type = types[file.slice(file.lastIndexOf("."))] ?? "application/octet-stream";
     return send(res, 200, await readFile(new URL(file, root), "utf8"), type);
   }
@@ -67,7 +70,14 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 createServer((req, res) =>
   route(req, res).catch((error: unknown) => {
     console.error(error);
-    const status = error instanceof FloosError && error.code !== "gateway_error" ? 409 : 500;
-    send(res, status, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+    let status = 500;
+    if (error instanceof FloosError && error.code !== "gateway_error") {
+      status = 409;
+    }
+    let message = String(error);
+    if (error instanceof Error) {
+      message = error.message;
+    }
+    send(res, status, JSON.stringify({ error: message }));
   }),
 ).listen(port, env.HOST ?? "127.0.0.1", () => console.log(`floos MPGS demo on ${publicUrl}`));

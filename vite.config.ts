@@ -21,6 +21,7 @@ export default defineConfig({
     extends: [cloudflare],
     env: cloudflare.env,
     ignorePatterns: [...cloudflare.ignorePatterns, "scripts/**", "examples/**", "e2e/**", "playwright.config.ts"],
+    rules: { "no-ternary": "error" },
     options: { typeAware: true, typeCheck: true },
   },
   fmt: { printWidth: 120, ignorePatterns: ["dist/**", "pnpm-lock.yaml"] },
