@@ -1,2 +1,140 @@
 # floos
+
 Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).
+
+Most Saudi and Gulf banks give merchants an online card gateway: usually Mastercard's MPGS, sometimes Visa's Cybersource. floos handles the hard parts of talking to it — secure card fields, 3-D Secure (the OTP step), capture, refunds, voids and webhooks — inside your own app. No hosted service, no PSP in the middle: your app, your database, your UI, your bank.
+
+> Status: early. The flows are built from the gateways' official docs and covered by offline tests. They have not yet run against a live sandbox.
+
+## What you need
+
+A merchant account from your bank with online card acceptance, plus the gateway credentials it gives you:
+
+| Gateway     | Credentials                                        | Banks (from their own pages)   |
+| ----------- | -------------------------------------------------- | ------------------------------ |
+| MPGS        | Merchant ID, API password, your bank's gateway URL | Al Rajhi, SAB, and most others |
+| Cybersource | Merchant ID, shared secret key ID and secret       | SAB, Al Rajhi                  |
+
+## Server
+
+```ts
+import { createPayments, returnPage, toClient } from "floos";
+import { mpgs } from "floos/mpgs";
+
+const payments = createPayments({
+  gateway: mpgs({
+    merchantId: env.MPGS_MERCHANT_ID,
+    password: env.MPGS_PASSWORD,
+    baseUrl: "https://test-gateway.mastercard.com",
+    returnUrl: "https://shop.example/pay/return",
+  }),
+  store, // your database, see "Storage"
+});
+
+// Your routes, your auth, your cart. The amount always comes from the server.
+app.post("/pay", async (c) => {
+  const cart = await getCart(c);
+  const payment = await payments.create({ orderId: cart.id, amount: cart.total, currency: "SAR" });
+  return c.json(toClient(payment));
+});
+
+app.post("/pay/:id", async (c) => {
+  const payment = await payments.advance(c.req.param("id"), await c.req.json(), {
+    ipAddress: c.req.header("cf-connecting-ip"),
+    userAgent: c.req.header("user-agent"),
+    acceptHeader: c.req.header("accept"),
+  });
+  return c.json(toClient(payment));
+});
+
+// The bank posts the 3-D Secure result here, inside a frame on your checkout.
+app.post("/pay/return", async (c) =>
+  c.html(returnPage(Object.fromEntries(await c.req.formData()))),
+);
+```
+
+Amounts are integers in the currency's minor unit: `10_000` is 100.00 SAR, `1_500` is 1.500 KWD.
+
+Later, from your admin or jobs:
+
+```ts
+await payments.capture(id, amount); // for capture: "manual"
+await payments.refund(id, amount);
+await payments.void(id);
+await payments.sync(id); // re-read the real status from the gateway
+```
+
+## Browser
+
+`floos/checkout` is a small store with no UI. You own the markup and styles; the card number and CVV are iframes hosted by the gateway, mounted into your elements.
+
+```ts
+import { createCheckout } from "floos/checkout";
+import { mpgsFields } from "floos/mpgs/browser";
+
+const checkout = createCheckout({
+  driver: mpgsFields({
+    fields: { number: "#number", securityCode: "#cvc", expiryMonth: "#month", expiryYear: "#year" },
+  }),
+  frames: document.querySelector("#three-ds")!,
+  submit: (input) =>
+    fetch(`/pay/${paymentId}`, { method: "POST", body: JSON.stringify(input) }).then((r) =>
+      r.json(),
+    ),
+});
+
+checkout.subscribe(() => render(checkout.getSnapshot())); // { status, payment, error }
+await checkout.start(await fetch("/pay", { method: "POST" }).then((r) => r.json()));
+payButton.onclick = () => checkout.pay();
+```
+
+In React, read it with `useSyncExternalStore(checkout.subscribe, checkout.getSnapshot)`; any framework with subscriptions works the same way.
+
+Statuses: `idle` → `loading` → `ready` → `submitting` → `authenticating` / `challenge` → `succeeded` or `failed`.
+
+For Cybersource, use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre.
+
+## Storage
+
+floos never owns your database. Implement three functions; `update` must be a compare-and-set on `version`:
+
+```ts
+const store: Store = {
+  get: (id) => db.payment.find(id),
+  insert: (payment) => db.payment.insert(payment),
+  // UPDATE payments SET data = $1, version = $2 WHERE id = $3 AND version = $4
+  update: async (payment, expectedVersion) =>
+    (await db.payment.updateWhere(payment, expectedVersion)) === 1,
+};
+```
+
+Before every gateway call the payment is moved to `processing` with that check, so a double click or a retried request gets a `conflict` error instead of a second charge. If the gateway doesn't answer, the payment stays `processing`; call `payments.sync(id)`.
+
+Every payment keeps the raw gateway requests and responses in `payment.exchanges` for reconciliation.
+
+## Webhooks
+
+MPGS doesn't guarantee webhook delivery, so floos treats a webhook as a hint to re-check:
+
+```ts
+import { parseMpgsWebhook } from "floos/mpgs";
+
+app.post("/webhooks/mpgs", async (c) => {
+  const { paymentId } = await parseMpgsWebhook(c.req.raw, env.MPGS_NOTIFICATION_SECRET);
+  await payments.sync(paymentId);
+  return c.body(null, 200);
+});
+```
+
+## Testing your app
+
+`floos/testing` has `memoryStore()`, `fakeGateway()` and `mockFetch()` for tests without a network.
+
+## Development
+
+```sh
+pnpm install
+pnpm check   # format, lint, types (Vite+)
+pnpm test
+pnpm build   # also runs publint and Are The Types Wrong
+```

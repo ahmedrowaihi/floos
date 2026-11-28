@@ -1,0 +1,15 @@
+/**
+ * HTML for the page your 3-D Secure return URL responds with. The bank posts the challenge
+ * result into a frame on your checkout; this page hands those fields to `floos/checkout`.
+ *
+ * ```ts
+ * app.post("/pay/return", async (c) => c.html(returnPage(Object.fromEntries(await c.req.formData()))))
+ * ```
+ */
+export function returnPage(fields: Record<string, unknown>): string {
+  const data = Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => typeof value === "string"),
+  );
+  const json = JSON.stringify({ floos: "return", fields: data }).replace(/</g, "\\u003c");
+  return `<!doctype html><meta charset="utf-8"><script>window.top.postMessage(${json}, location.origin)</script>`;
+}

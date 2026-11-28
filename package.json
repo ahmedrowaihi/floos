@@ -1,0 +1,36 @@
+{
+  "name": "floos",
+  "version": "0.0.0",
+  "description": "Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).",
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.js",
+    "./checkout": "./dist/checkout.js",
+    "./cybersource": "./dist/cybersource.js",
+    "./cybersource/browser": "./dist/cybersource/browser.js",
+    "./mpgs": "./dist/mpgs.js",
+    "./mpgs/browser": "./dist/mpgs/browser.js",
+    "./testing": "./dist/testing.js",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "check": "vp check",
+    "test": "vp test run"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/core": "0.18.5",
+    "publint": "0.3.25",
+    "typescript": "7.0.2",
+    "vite-plus": "1.8.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@10.18.3"
+}
