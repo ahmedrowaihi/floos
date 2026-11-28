@@ -34,6 +34,7 @@ export function cybersourceHost(environment: "test" | "production", region: "glo
   return `${environment === "test" ? "apitest" : "api"}.${region === "sa" ? "sa." : ""}cybersource.com`;
 }
 
+/** @experimental Built from Cybersource's docs; not yet verified against a live sandbox. */
 export function cybersource(options: CybersourceOptions): Gateway {
   const host = cybersourceHost(options.environment, options.region);
   const fetcher = options.fetch ?? fetch;

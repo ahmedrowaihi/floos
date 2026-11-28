@@ -4,16 +4,16 @@ Accept card payments in your TypeScript app directly through your bank's gateway
 
 Most Saudi and Gulf banks give merchants an online card gateway: usually Mastercard's MPGS, sometimes Visa's Cybersource. floos handles the hard parts of talking to it — secure card fields, 3-D Secure (the OTP step), capture, refunds, voids and webhooks — inside your own app. No hosted service, no PSP in the middle: your app, your database, your UI, your bank.
 
-> Status: early. The flows are built from the gateways' official docs and covered by offline tests. They have not yet run against a live sandbox.
+> Status: early. The flows are built from the gateways' official docs and covered by offline tests. They have not yet run against a live gateway. Cybersource support is **experimental**: its self-serve sandbox signup currently fails, so its signing, fields and statuses are unverified.
 
 ## What you need
 
 A merchant account from your bank with online card acceptance, plus the gateway credentials it gives you:
 
-| Gateway     | Credentials                                        | Banks (from their own pages)   |
-| ----------- | -------------------------------------------------- | ------------------------------ |
-| MPGS        | Merchant ID, API password, your bank's gateway URL | Al Rajhi, SAB, and most others |
-| Cybersource | Merchant ID, shared secret key ID and secret       | SAB, Al Rajhi                  |
+| Gateway                    | Credentials                                        | Banks (from their own pages)   |
+| -------------------------- | -------------------------------------------------- | ------------------------------ |
+| MPGS                       | Merchant ID, API password, your bank's gateway URL | Al Rajhi, SAB, and most others |
+| Cybersource (experimental) | Merchant ID, shared secret key ID and secret       | SAB, Al Rajhi                  |
 
 ## Server
 
@@ -94,7 +94,7 @@ Statuses: `idle` → `loading` → `ready` → `submitting` → `authenticating`
 
 The checkout's behaviour is one pure function, `update(state, event) → [state, effects]`, exported for tests and custom runners. `createCheckout` runs its effects: mounting fields, rendering frames, calling `submit` and `refresh`.
 
-For Cybersource, use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre.
+For Cybersource (experimental), use `cybersource` from `floos/cybersource` and `cybersourceFields({ number, securityCode, expiry })` from `floos/cybersource/browser`. Pass `region: "sa"` to use the Saudi data centre. If you have a Cybersource test account, `node scripts/cybersource-sandbox.ts` (with `CYBERSOURCE_MERCHANT_ID`, `CYBERSOURCE_KEY_ID` and `CYBERSOURCE_SHARED_SECRET` set) checks request signing against it.
 
 ## Storage
 
