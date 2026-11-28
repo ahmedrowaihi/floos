@@ -25,7 +25,28 @@ interface MpgsState {
   browser?: Record<string, unknown>;
 }
 
-const authenticated = new Set(["AUTHENTICATION_SUCCESSFUL", "AUTHENTICATION_ATTEMPTED"]);
+/** The fields floos reads from MPGS transaction and session responses. */
+interface MpgsResponse {
+  result?: string;
+  response?: { gatewayCode?: string; gatewayRecommendation?: string };
+  error?: { cause?: string; explanation?: string };
+  order?: { id?: string; amount?: number; currency?: string };
+  transaction?: { id?: string; type?: string; authenticationStatus?: string };
+  authentication?: { redirect?: { html?: string } };
+  session?: { id?: string };
+}
+
+interface MpgsOrder {
+  id?: string;
+  amount?: number;
+  currency?: string;
+  totalCapturedAmount?: number;
+  totalRefundedAmount?: number;
+  transaction?: MpgsResponse[];
+}
+
+const authenticated = (status?: string) =>
+  status === "AUTHENTICATION_SUCCESSFUL" || status === "AUTHENTICATION_ATTEMPTED";
 
 export function mpgs(options: MpgsOptions): Gateway {
   if (!options.baseUrl.startsWith("https://")) throw new FloosError("invalid_input", "MPGS baseUrl must use https");
@@ -34,8 +55,8 @@ export function mpgs(options: MpgsOptions): Gateway {
   const api = `${options.baseUrl}/api/rest/version/${version}/merchant/${options.merchantId}`;
   const authorization = `Basic ${btoa(`merchant.${options.merchantId}:${options.password}`)}`;
 
-  function call(operation: string, method: string, path: string, payload?: unknown) {
-    return sendJson(fetcher, operation, api + path, {
+  function call<T = MpgsResponse>(operation: string, method: string, path: string, payload?: unknown) {
+    return sendJson<T>(fetcher, operation, api + path, {
       method,
       headers: { authorization, "content-type": "application/json" },
       payload,
@@ -47,7 +68,7 @@ export function mpgs(options: MpgsOptions): Gateway {
   const transaction = (payment: Payment, id: string) =>
     `/order/${encodeURIComponent(payment.id)}/transaction/${encodeURIComponent(id)}`;
 
-  function matchesOrder(payment: Payment, order: any): boolean {
+  function matchesOrder(payment: Payment, order: MpgsResponse["order"]): boolean {
     return (
       order?.id === payment.id &&
       order.currency === payment.currency &&
@@ -55,7 +76,7 @@ export function mpgs(options: MpgsOptions): Gateway {
     );
   }
 
-  function chargeStep(payment: Payment, body: any): Step {
+  function chargeStep(payment: Payment, body: MpgsResponse): Step {
     if (body.result === "PENDING" || body.response?.gatewayCode === "PENDING") return { status: "processing" };
     if (body.result !== "SUCCESS" || body.response?.gatewayCode !== "APPROVED") {
       return {
@@ -157,7 +178,7 @@ export function mpgs(options: MpgsOptions): Gateway {
     const proceed = body.response?.gatewayRecommendation === "PROCEED";
     const challengeHtml = body.authentication?.redirect?.html;
 
-    if (proceed && body.result === "SUCCESS" && authenticated.has(body.transaction?.authenticationStatus))
+    if (proceed && body.result === "SUCCESS" && authenticated(body.transaction?.authenticationStatus))
       return pay(payment, all);
     if (proceed && body.result === "PENDING" && challengeHtml) {
       return {
@@ -178,7 +199,7 @@ export function mpgs(options: MpgsOptions): Gateway {
   /** The bank posted the challenge result to the return page; read it from MPGS rather than trusting the browser. */
   async function verifyChallenge(payment: Payment): Promise<Step> {
     const res = await call("retrieve_authentication", "GET", transaction(payment, stateOf(payment).authTransactionId!));
-    const ok = matchesOrder(payment, res.body.order) && authenticated.has(res.body.transaction?.authenticationStatus);
+    const ok = matchesOrder(payment, res.body.order) && authenticated(res.body.transaction?.authenticationStatus);
     return ok
       ? pay(payment, [res.exchange])
       : { status: "failed", failure: { code: "authentication_failed" }, exchanges: [res.exchange] };
@@ -251,13 +272,13 @@ export function mpgs(options: MpgsOptions): Gateway {
       }),
 
     async retrieve(payment) {
-      const res = await call("retrieve_order", "GET", `/order/${encodeURIComponent(payment.id)}`);
+      const res = await call<MpgsOrder>("retrieve_order", "GET", `/order/${encodeURIComponent(payment.id)}`);
       const exchanges = [res.exchange];
       if (res.status >= 400 && res.status !== 404)
         throw new FloosError("gateway_error", "MPGS order lookup failed", res.body);
 
       const order = res.status === 404 ? {} : res.body;
-      const transactions: any[] = order.transaction ?? [];
+      const transactions = order.transaction ?? [];
       const charge = transactions.findLast(
         (t) => t.transaction?.type === "PAYMENT" || t.transaction?.type === "AUTHORIZATION",
       );
@@ -271,7 +292,7 @@ export function mpgs(options: MpgsOptions): Gateway {
         ...charge,
         order: { id: order.id, amount: order.amount, currency: order.currency },
       });
-      const state = { payTransactionId: charge.transaction.id };
+      const state = { payTransactionId: charge.transaction?.id };
       if (charged.status !== "captured" && charged.status !== "authorized") return { ...charged, state, exchanges };
 
       const capturedAmount = fromDecimal(String(order.totalCapturedAmount ?? 0), payment.currency);
@@ -294,7 +315,7 @@ function settledStatus(captured: number, refunded: number, voided: boolean): Pay
   return captured > 0 ? "captured" : "authorized";
 }
 
-function failureCode(body: any, fallback: string): string {
+function failureCode(body: MpgsResponse, fallback: string): string {
   return String(body.response?.gatewayCode ?? body.error?.cause ?? fallback).toLowerCase();
 }
 
@@ -314,7 +335,7 @@ export async function parseMpgsWebhook(request: Request, secret: string): Promis
   if (!timingSafeEqual(request.headers.get("x-notification-secret") ?? "", secret)) {
     throw new FloosError("invalid_input", "Invalid MPGS notification secret");
   }
-  const body: any = await request.json();
+  const body = (await request.json()) as MpgsResponse;
   if (typeof body?.order?.id !== "string") throw new FloosError("invalid_input", "MPGS notification has no order id");
   return {
     paymentId: body.order.id,

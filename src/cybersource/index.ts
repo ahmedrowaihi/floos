@@ -30,6 +30,25 @@ interface CybersourceState {
   captureId?: string;
 }
 
+/** The fields floos reads from Cybersource responses. */
+interface CybersourceResponse {
+  id?: string;
+  status?: string;
+  reason?: string;
+  message?: string;
+  errorInformation?: { reason?: string; message?: string };
+  consumerAuthenticationInformation?: {
+    accessToken?: string;
+    authenticationTransactionId?: string;
+    deviceDataCollectionUrl?: string;
+    referenceId?: string;
+    stepUpUrl?: string;
+  };
+  applicationInformation?: { reasonCode?: string | number };
+  /** The capture context, which Cybersource returns as a bare JWT rather than JSON. */
+  raw?: string;
+}
+
 export function cybersourceHost(environment: "test" | "production", region: "global" | "sa" = "global"): string {
   return `${environment === "test" ? "apitest" : "api"}.${region === "sa" ? "sa." : ""}cybersource.com`;
 }
@@ -46,7 +65,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
       path,
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
-    return sendJson(fetcher, operation, `https://${host}${path}`, {
+    return sendJson<CybersourceResponse>(fetcher, operation, `https://${host}${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
       payload,
@@ -60,7 +79,7 @@ export function cybersource(options: CybersourceOptions): Gateway {
     currency: payment.currency,
   });
 
-  function authorizationStep(payment: Payment, body: any, exchanges: Exchange[]): Step {
+  function authorizationStep(payment: Payment, body: CybersourceResponse, exchanges: Exchange[]): Step {
     const auth = body.consumerAuthenticationInformation ?? {};
     switch (body.status) {
       case "AUTHORIZED":
@@ -68,6 +87,9 @@ export function cybersource(options: CybersourceOptions): Gateway {
       case "AUTHORIZED_PENDING_REVIEW":
         return { status: "processing", state: { paymentId: body.id }, exchanges };
       case "PENDING_AUTHENTICATION":
+        if (!auth.stepUpUrl || !auth.accessToken) {
+          return { status: "failed", failure: { code: "authentication_unavailable" }, exchanges };
+        }
         return {
           status: "requires_action",
           state: { stage: "challenge", authenticationTransactionId: auth.authenticationTransactionId },
@@ -252,7 +274,7 @@ function approved(payment: Payment): Step {
   return payment.capture === "auto" ? { status: "captured", capturedAmount: payment.amount } : { status: "authorized" };
 }
 
-function failureCode(body: any, fallback: string): string {
+function failureCode(body: CybersourceResponse, fallback: string): string {
   return String(body.errorInformation?.reason ?? body.reason ?? body.status ?? fallback).toLowerCase();
 }
 

@@ -1,20 +1,20 @@
 import type { Exchange } from "./types.ts";
 
-export interface JsonResponse {
+export interface JsonResponse<T> {
   status: number;
-  body: any;
+  body: T;
   exchange: Exchange;
 }
 
 /** Gateway calls give up after this; the in-flight lease in `createPayments` must stay longer. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
-export async function sendJson(
+export async function sendJson<T>(
   fetcher: typeof fetch,
   operation: string,
   url: string,
   init: { method: string; headers: Record<string, string>; payload?: unknown },
-): Promise<JsonResponse> {
+): Promise<JsonResponse<T>> {
   const body = init.payload === undefined ? undefined : JSON.stringify(init.payload);
   const response = await fetcher(url, {
     method: init.method,
@@ -26,7 +26,7 @@ export async function sendJson(
   const parsed = parseJson(text);
   return {
     status: response.status,
-    body: parsed,
+    body: parsed as T,
     exchange: {
       operation,
       request: init.payload,
@@ -37,7 +37,8 @@ export async function sendJson(
   };
 }
 
-function parseJson(text: string): any {
+/** Non-JSON bodies come back as `{ raw: text }`. */
+function parseJson(text: string): unknown {
   if (!text) return {};
   try {
     return JSON.parse(text);
