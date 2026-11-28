@@ -2,7 +2,7 @@
 
 Accept card payments in your TypeScript app directly through your bank's gateway (MPGS, Cybersource).
 
-Most Saudi and Gulf banks give merchants an online card gateway: usually Mastercard's MPGS, sometimes Visa's Cybersource. floos handles the hard parts of talking to it — secure card fields, 3-D Secure (the OTP step), capture, refunds, voids and webhooks — inside your own app. No hosted service, no PSP in the middle: your app, your database, your UI, your bank.
+floos connects your TypeScript app directly to your bank's card gateway: Mastercard's MPGS, or Visa's Cybersource (experimental). It covers secure card fields, 3-D Secure (the OTP step), capture, refunds, voids and webhooks, and makes every payment safe to retry, so a timeout never charges twice. No hosted service, no PSP in the middle: your app, your database, your UI, your bank.
 
 > Status: **alpha** (`0.1.0-alpha.0`). APIs may change before 1.0. The flows are built from the gateways' official docs and covered by offline tests. They have not yet run against a live gateway. Cybersource support is **experimental**: its self-serve sandbox signup currently fails, so its signing, fields and statuses are unverified.
 
