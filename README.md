@@ -173,4 +173,4 @@ pnpm test
 pnpm build   # also runs publint and Are The Types Wrong
 ```
 
-<sub>Inspired by [fidraq](https://github.com/fidraq/fidraq).</sub>
+<sub>Inspired: [fidraq](https://github.com/fidraq/fidraq)</sub>
