@@ -78,7 +78,7 @@ export interface Payment {
   action?: NextAction;
   failure?: Failure;
   /** The gateway call in flight while `processing`; still set after a crash until `sync`. */
-  pending?: { operation: Operation; amount?: number };
+  pending?: { operation: Operation; amount?: number; startedAt: string };
   exchanges: Exchange[];
   version: number;
   createdAt: string;

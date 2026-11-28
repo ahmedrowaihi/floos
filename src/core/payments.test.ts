@@ -92,6 +92,25 @@ describe("createPayments", () => {
     expect(await payments.refund(id)).toMatchObject({ status: "refunded", refundedAmount: 8_000 });
   });
 
+  it("records a full capture when the gateway doesn't send an amount", async () => {
+    const { payments } = setup(fakeGateway({ advance: () => ({ status: "captured" }) }));
+    const { id } = await payments.create(order);
+    expect(await step(payments, id)).toMatchObject({ status: "captured", capturedAmount: 10_000 });
+    expect(await payments.refund(id)).toMatchObject({ status: "refunded", refundedAmount: 10_000 });
+  });
+
+  it("won't sync over a gateway call that is still running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const { payments } = setup(fakeGateway({ advance: async () => (await gate, { status: "captured" }) }));
+    const { id } = await payments.create(order);
+    const advancing = step(payments, id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await expect(payments.sync(id)).rejects.toMatchObject({ code: "conflict" });
+    release();
+    expect(await advancing).toMatchObject({ status: "captured", pending: undefined });
+  });
+
   it("voids an authorization", async () => {
     const { payments } = setup();
     const { id } = await payments.create({ ...order, capture: "manual" });

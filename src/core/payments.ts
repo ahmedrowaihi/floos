@@ -8,6 +8,7 @@ import type {
   Failure,
   Gateway,
   NextAction,
+  Operation,
   Outcome,
   Payment,
   PaymentStatus,
@@ -56,6 +57,7 @@ export interface Payments {
 }
 
 const MAX_EXCHANGES = 50;
+const IN_FLIGHT_LEASE_MS = 120_000;
 
 export function createPayments({ gateway, store, createId = defaultId }: PaymentsOptions): Payments {
   async function load(id: string): Promise<Payment> {
@@ -64,11 +66,7 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
     return payment;
   }
 
-  async function write(
-    payment: Payment,
-    changes: Partial<Payment>,
-    exchanges: Exchange[] = [],
-  ): Promise<Payment | undefined> {
+  async function save(payment: Payment, changes: Partial<Payment>, exchanges: Exchange[] = []): Promise<Payment> {
     const next: Payment = {
       ...payment,
       ...changes,
@@ -76,26 +74,8 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
       version: payment.version + 1,
       updatedAt: new Date().toISOString(),
     };
-    return (await store.update(next, payment.version)) ? next : undefined;
-  }
-
-  async function strictWrite(payment: Payment, changes: Partial<Payment>, exchanges?: Exchange[]): Promise<Payment> {
-    const next = await write(payment, changes, exchanges);
-    if (!next) throw new FloosError("conflict", `Payment ${payment.id} was changed by another request`);
-    return next;
-  }
-
-  /** Writes a gateway result. The gateway already acted, so a concurrent `sync` must not discard it. */
-  async function commit(
-    payment: Payment,
-    changes: (current: Payment) => Partial<Payment>,
-    exchanges?: Exchange[],
-  ): Promise<Payment> {
-    let current = payment;
-    let next = await write(current, changes(current), exchanges);
-    while (!next) {
-      current = await load(payment.id);
-      next = await write(current, changes(current), exchanges);
+    if (!(await store.update(next, payment.version))) {
+      throw new FloosError("conflict", `Payment ${payment.id} was changed by another request`);
     }
     return next;
   }
@@ -104,23 +84,27 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
    * Claims the payment as `processing` before calling the gateway, so a concurrent or repeated
    * request fails with a conflict instead of charging twice. If the call throws, the payment stays
    * `processing` with `pending` set until `sync` reads the real result from the gateway.
+   * While a call is in flight, `sync` refuses to touch the payment, so results are never overwritten.
    */
   async function transact(
     payment: Payment,
-    pending: Payment["pending"],
+    pending: { operation: Operation; amount?: number },
     call: (claimed: Payment) => Promise<Step>,
   ): Promise<Payment> {
-    const claimed = await strictWrite(payment, { status: "processing", pending });
+    const claimed = await save(payment, {
+      status: "processing",
+      pending: { ...pending, startedAt: new Date().toISOString() },
+    });
     let step: Step;
     try {
       step = await call(claimed);
     } catch (error) {
-      await commit(claimed, () => ({
+      await save(claimed, {
         failure: { code: "gateway_unreachable", message: String(error) },
-      }));
+      });
       throw new FloosError("gateway_error", "Gateway call failed; call sync() to recover", error);
     }
-    return commit(claimed, (current) => applyStep(current, step), step.exchanges);
+    return save(claimed, applyStep(claimed, step), step.exchanges);
   }
 
   function expectStatus(payment: Payment, allowed: PaymentStatus[], operation: string): void {
@@ -161,13 +145,13 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
       try {
         step = await gateway.start(payment);
       } catch (error) {
-        await commit(payment, () => ({
+        await save(payment, {
           status: "failed",
           failure: { code: "gateway_unreachable", message: String(error) },
-        }));
+        });
         throw new FloosError("gateway_error", "Gateway call failed", error);
       }
-      return commit(payment, (current) => applyStep(current, step), step.exchanges);
+      return save(payment, applyStep(payment, step), step.exchanges);
     },
 
     get: load,
@@ -219,10 +203,17 @@ export function createPayments({ gateway, store, createId = defaultId }: Payment
 
     async sync(id) {
       const payment = await load(id);
+      if (inFlight(payment)) throw new FloosError("conflict", `A ${payment.pending!.operation} is still in progress`);
       const step = await gateway.retrieve(payment);
-      return strictWrite(payment, applyStep(payment, step), step.exchanges);
+      return save(payment, applyStep(payment, step), step.exchanges);
     },
   };
+}
+
+/** A claimed call that hasn't failed and isn't older than the lease is assumed to still be running. */
+function inFlight(payment: Payment): boolean {
+  if (payment.status !== "processing" || !payment.pending || payment.failure) return false;
+  return Date.now() - Date.parse(payment.pending.startedAt) < IN_FLIGHT_LEASE_MS;
 }
 
 function defaultId(): string {
@@ -236,7 +227,9 @@ function applyStep(payment: Payment, step: Step): Partial<Payment> {
     action: step.status === "requires_action" ? step.action : undefined,
     failure: step.failure,
     pending: step.status === "processing" ? payment.pending : undefined,
-    capturedAmount: step.capturedAmount ?? payment.capturedAmount,
+    capturedAmount:
+      step.capturedAmount ??
+      (step.status === "captured" && !payment.capturedAmount ? payment.amount : payment.capturedAmount),
     refundedAmount: step.refundedAmount ?? payment.refundedAmount,
   };
 }
