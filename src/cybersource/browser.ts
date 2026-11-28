@@ -32,7 +32,7 @@ interface Microform {
   createField(type: "number" | "securityCode", options?: unknown): MicroformField;
   createToken(
     options: { expirationMonth: string; expirationYear: string },
-    callback: (error: { message?: string; details?: unknown } | null, token: string) => void,
+    callback: (error: { message?: string } | null, token: string) => void,
   ): void;
 }
 
@@ -80,13 +80,7 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
       const form = microform;
       const transientToken = await new Promise<string>((resolve, reject) => {
         form.createToken({ expirationMonth: month, expirationYear: year }, (error, token) =>
-          error
-            ? reject(
-                Object.assign(new Error(error.message ?? "Card details invalid"), {
-                  details: error.details,
-                }),
-              )
-            : resolve(token),
+          error ? reject(new Error(error.message ?? "Card details invalid")) : resolve(token),
         );
       });
       return { transientToken };
