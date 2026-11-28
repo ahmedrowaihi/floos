@@ -71,22 +71,35 @@ await payments.sync(id); // re-read the real status from the gateway
 `floos/checkout` is a small store with no UI. You own the markup and styles; the card number and CVV are iframes hosted by the gateway, mounted into your elements.
 
 ```ts
-import { createCheckout } from "floos/checkout";
+import { createCheckout, view } from "floos/checkout";
 import { mpgsFields } from "floos/mpgs/browser";
 
 const checkout = createCheckout({
   driver: mpgsFields({
     fields: { number: "#number", securityCode: "#cvc", expiryMonth: "#month", expiryYear: "#year" },
+    appearance: { focus: { color: "#111" }, placeholder: { color: "#999" } },
   }),
   frames: document.querySelector("#three-ds")!,
   submit: (input) => fetch(`/pay/${paymentId}`, { method: "POST", body: JSON.stringify(input) }).then((r) => r.json()),
   refresh: () => fetch(`/pay/${paymentId}`).then((r) => r.json()),
 });
 
-checkout.subscribe(() => render(checkout.getSnapshot())); // { status, payment, error }
+checkout.subscribe(() => {
+  const state = checkout.getSnapshot(); // { status, payment, error, fields, brand }
+  const { canPay, busy, error } = view(state);
+  payButton.disabled = !canPay;
+  form.toggleAttribute("aria-busy", busy);
+  numberBox.classList.toggle("invalid", Boolean(state.fields.number?.error));
+  brandIcon.src = `/brands/${state.brand ?? "card"}.svg`;
+  message.textContent = error ?? "";
+});
 checkout.start(await fetch("/pay", { method: "POST" }).then((r) => r.json()));
 payButton.onclick = () => checkout.pay();
 ```
+
+- `fields` holds what each hosted field reports as the shopper types: `{ empty, valid, focused, error? }`. `brand` is the detected card brand.
+- `view(state)` derives what most forms render: `canPay`, `busy`, `challenge`, `done` and `error`.
+- `appearance` styles the text inside the gateway's fields by state (`base`, `focus`, `hover`, `placeholder`, `valid`, `invalid`, as kebab-case CSS). MPGS supports `focus`, `hover` and `placeholder`; Microform supports text properties only and adds `flex-microform-*` classes to your containers. Style the containers themselves with your own CSS.
 
 The browser modules target Baseline 2024 (Chrome 119, Firefox 121, Safari 17.4 and later).
 

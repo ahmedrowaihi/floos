@@ -1,4 +1,4 @@
-import type { CardDriver } from "../checkout/driver.ts";
+import type { CardDriver, FieldAppearance, FieldEvent, FieldStyle } from "../checkout/driver.ts";
 import { field, text, toJson } from "../core/json.ts";
 import { loadScript } from "../core/script.ts";
 
@@ -8,12 +8,24 @@ export interface CybersourceFieldsOptions {
   securityCode: string | HTMLElement;
   /** Expiry is collected by your own inputs; Microform only hosts number and CVV. */
   expiry: () => { month: string; year: string };
-  /** Microform styles by state, e.g. `{ input: { "font-size": "16px" }, invalid: { color: "#b00" } }`. */
-  styles?: Record<string, Record<string, string>>;
+  /**
+   * Microform styles only the text (color, font, line-height). Its containers get `flex-microform-focused`,
+   * `-valid` and `-invalid` classes for your own CSS.
+   */
+  appearance?: FieldAppearance;
+}
+
+interface MicroformChange {
+  card?: Array<{ name: string }>;
+  valid: boolean;
+  couldBeValid: boolean;
+  empty: boolean;
 }
 
 interface MicroformField {
   load(container: string | HTMLElement): void;
+  on(type: "focus" | "blur", listener: () => void): void;
+  on(type: "change", listener: (data: MicroformChange) => void): void;
 }
 
 interface Microform {
@@ -25,7 +37,7 @@ interface Microform {
 }
 
 declare const Flex: new (captureContext: string) => {
-  microform(type: "card", options?: unknown): Microform;
+  microform(type: "card", options?: { styles?: Record<string, FieldStyle> }): Microform;
 };
 
 function decodeContext(captureContext: string) {
@@ -45,15 +57,19 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
   return {
     gateway: "cybersource",
 
-    async mount({ captureContext }) {
+    async mount({ captureContext }, emit) {
       if (!captureContext) {
         throw new Error("Cybersource card data has no capture context");
       }
       const { clientLibrary, clientLibraryIntegrity } = decodeContext(captureContext);
       await loadScript(clientLibrary, clientLibraryIntegrity);
-      microform = new Flex(captureContext).microform("card", { styles: options.styles });
-      microform.createField("number").load(options.number);
-      microform.createField("securityCode").load(options.securityCode);
+      microform = new Flex(captureContext).microform("card", { styles: microformStyles(options.appearance ?? {}) });
+      const number = microform.createField("number");
+      const securityCode = microform.createField("securityCode");
+      number.load(options.number);
+      securityCode.load(options.securityCode);
+      watchField(number, "number", emit);
+      watchField(securityCode, "securityCode", emit);
     },
 
     async collect() {
@@ -76,4 +92,26 @@ export function cybersourceFields(options: CybersourceFieldsOptions): CardDriver
       return { transientToken };
     },
   };
+}
+
+function watchField(input: MicroformField, name: "number" | "securityCode", emit: (event: FieldEvent) => void): void {
+  input.on("focus", () => emit({ type: "field", field: name, change: { focused: true } }));
+  input.on("blur", () => emit({ type: "field", field: name, change: { focused: false } }));
+  input.on("change", ({ card, valid, couldBeValid, empty }) => {
+    emit({
+      type: "field",
+      field: name,
+      change: { empty, valid, error: valid || couldBeValid ? undefined : "invalid_value" },
+    });
+    if (name === "number") {
+      emit({ type: "brand", brand: card?.length === 1 ? card[0]?.name : undefined });
+    }
+  });
+}
+
+function microformStyles({ base, focus, hover, placeholder, valid, invalid }: FieldAppearance) {
+  const styles = { input: base, ":focus": focus, ":hover": hover, "::placeholder": placeholder, valid, invalid };
+  return Object.fromEntries(
+    Object.entries(styles).flatMap(([state, style]): Array<[string, FieldStyle]> => (style ? [[state, style]] : [])),
+  );
 }

@@ -17,6 +17,9 @@
       #three-ds:empty {
         display: none;
       }
+      [data-invalid] {
+        outline: 2px solid crimson;
+      }
     </style>
   </head>
   <body>
@@ -27,11 +30,14 @@
     <input id="security-code" readonly placeholder="CVC" />
     <input id="cardholder-name" readonly placeholder="Name on card" />
     <button id="pay">Pay</button>
-    <p>Status: <output id="status">idle</output> <output id="error"></output></p>
+    <p>
+      Status: <output id="status">idle</output> · Card: <output id="brand">–</output>
+      <output id="error"></output>
+    </p>
     <div id="three-ds"></div>
 
     <script type="module">
-      import { createCheckout } from "/dist/checkout.js";
+      import { createCheckout, view } from "/dist/checkout.js";
       import { mpgsFields } from "/dist/mpgs/browser.js";
 
       const json = async (response) => {
@@ -61,10 +67,17 @@
       });
 
       const status = document.querySelector("#status");
+      const selectors = { number: "#card-number", securityCode: "#security-code" };
       checkout.subscribe(() => {
         const state = checkout.getSnapshot();
+        const { canPay, error } = view(state);
         status.textContent = status.dataset.status = state.status;
-        document.querySelector("#error").textContent = state.error ?? "";
+        document.querySelector("#brand").textContent = state.brand ?? "–";
+        document.querySelector("#error").textContent = error ?? "";
+        document.querySelector("#pay").disabled = !canPay;
+        for (const [name, selector] of Object.entries(selectors)) {
+          document.querySelector(selector).toggleAttribute("data-invalid", Boolean(state.fields[name]?.error));
+        }
       });
       checkout.start(payment);
       document.querySelector("#pay").onclick = () => checkout.pay();

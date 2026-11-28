@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ClientPayment } from "../core/payments.ts";
-import { createCheckout, update } from "./index.ts";
+import { createCheckout, update, view } from "./index.ts";
 import type { CheckoutState } from "./index.ts";
 
 const base: ClientPayment = {
@@ -26,8 +26,18 @@ const challenge: ClientPayment = {
 };
 
 describe("update", () => {
+  it("tracks what the hosted fields report and the detected brand", () => {
+    const ready: CheckoutState = { status: "ready", payment: collect, fields: {} };
+    const [focused] = update(ready, { type: "field", field: "number", change: { focused: true } });
+    const [typed] = update(focused, { type: "field", field: "number", change: { empty: false, valid: true } });
+    const [branded] = update(typed, { type: "brand", brand: "mada" });
+    expect(branded.fields).toEqual({ number: { empty: false, valid: true, focused: true } });
+    expect(branded.brand).toBe("mada");
+    expect(update(branded, { type: "received", payment: collect })[0]).toMatchObject({ status: "loading", fields: {} });
+  });
+
   it("mounts card fields, then collects and submits them for the current step", () => {
-    const [loading, mount] = update({ status: "idle" }, { type: "received", payment: collect });
+    const [loading, mount] = update({ status: "idle", fields: {} }, { type: "received", payment: collect });
     expect(loading.status).toBe("loading");
     expect(mount).toEqual([{ type: "mount", data: { token: "t" } }]);
     const [ready] = update(loading, { type: "mounted" });
@@ -39,52 +49,59 @@ describe("update", () => {
   });
 
   it("ignores pay unless the fields are ready", () => {
-    const loading: CheckoutState = { status: "loading", payment: collect };
+    const loading: CheckoutState = { status: "loading", fields: {}, payment: collect };
     expect(update(loading, { type: "pay" })).toEqual([loading, []]);
   });
 
   it("returns to the form when the card is invalid", () => {
-    expect(update({ status: "submitting", payment: collect }, { type: "rejected", error: "Bad number" })[0]).toEqual({
+    expect(
+      update({ status: "submitting", fields: {}, payment: collect }, { type: "rejected", error: "Bad number" })[0],
+    ).toEqual({
       status: "ready",
       payment: collect,
       error: "Bad number",
+      fields: {},
     });
   });
 
   it("shows the challenge, then submits what the bank returned", () => {
     const [shown, render] = update(
-      { status: "submitting", payment: collect },
+      { status: "submitting", fields: {}, payment: collect },
       { type: "received", payment: challenge },
     );
     expect(shown.status).toBe("challenge");
     expect(render).toEqual([{ type: "frame", action: challenge.action }]);
     expect(update(shown, { type: "resumed", data: { TransactionId: "t1" } })).toEqual([
-      { status: "authenticating", payment: challenge },
+      { status: "authenticating", fields: {}, payment: challenge },
       [{ type: "clear" }, { type: "submit", input: { step: 3, data: { TransactionId: "t1" } } }],
     ]);
   });
 
   it("ignores a late frame message once the payment moved on", () => {
-    const done: CheckoutState = { status: "succeeded", payment: { ...base, status: "captured" } };
+    const done: CheckoutState = { status: "succeeded", fields: {}, payment: { ...base, status: "captured" } };
     expect(update(done, { type: "resumed", data: {} })).toEqual([done, []]);
   });
 
   it("keeps asking the server while the bank decides", () => {
     expect(
-      update({ status: "authenticating" }, { type: "received", payment: { ...base, status: "processing" } })[1],
+      update(
+        { status: "authenticating", fields: {} },
+        { type: "received", payment: { ...base, status: "processing" } },
+      )[1],
     ).toEqual([{ type: "clear" }, { type: "refresh" }]);
   });
 
   it("finishes on success or decline", () => {
-    expect(update({ status: "idle" }, { type: "received", payment: { ...base, status: "authorized" } })[0].status).toBe(
-      "succeeded",
-    );
+    expect(
+      update({ status: "idle", fields: {} }, { type: "received", payment: { ...base, status: "authorized" } })[0]
+        .status,
+    ).toBe("succeeded");
     expect(
       update(
-        { status: "idle" },
+        { status: "idle", fields: {} },
         { type: "received", payment: { ...base, status: "failed", failure: { code: "declined" } } },
       )[0],
-    ).toMatchObject({ status: "failed", error: "declined" });
+    ).toMatchObject({ status: "failed", fields: {}, error: "declined" });
   });
 });
 
@@ -115,7 +132,7 @@ describe("createCheckout", () => {
       { step: 2, data: {} },
     ]);
     expect(frames).toEqual(["render", "clear", "clear"]);
-    expect(checkout.getSnapshot()).toMatchObject({ status: "succeeded" });
+    expect(checkout.getSnapshot()).toMatchObject({ status: "succeeded", fields: {} });
   });
 });
 
@@ -124,3 +141,22 @@ function settled(): Promise<void> {
     setTimeout(resolve, 0);
   });
 }
+
+describe("view", () => {
+  const ready: CheckoutState = { status: "ready", payment: collect, fields: {} };
+
+  it("allows paying once the fields are mounted and none reports an error", () => {
+    expect(view(ready)).toMatchObject({ canPay: true, busy: false, done: false });
+    const invalid: CheckoutState = {
+      ...ready,
+      fields: { number: { empty: false, valid: false, focused: false, error: "invalid_value" } },
+    };
+    expect(view(invalid).canPay).toBe(false);
+  });
+
+  it("is busy while the bank decides and done once it has", () => {
+    expect(view({ ...ready, status: "authenticating" })).toMatchObject({ canPay: false, busy: true });
+    expect(view({ ...ready, status: "challenge" })).toMatchObject({ busy: false, challenge: true });
+    expect(view({ ...ready, status: "failed", error: "declined" })).toMatchObject({ done: true, error: "declined" });
+  });
+});

@@ -1,9 +1,9 @@
 import type { ClientPayment } from "../core/payments.ts";
 import { object, text, toJson } from "../core/json.ts";
 import type { AdvanceInput, JsonObject, NextAction } from "../core/types.ts";
-import type { CardDriver } from "./driver.ts";
+import type { CardDriver, FieldEvent, FieldName, FieldState } from "./driver.ts";
 
-export type { CardDriver } from "./driver.ts";
+export type { CardDriver, FieldAppearance, FieldEvent, FieldName, FieldState, FieldStyle } from "./driver.ts";
 
 export type CheckoutStatus =
   | "idle"
@@ -19,6 +19,10 @@ export interface CheckoutState {
   status: CheckoutStatus;
   payment?: ClientPayment;
   error?: string;
+  /** Live state of each hosted field the gateway reports on. */
+  fields: Partial<Record<FieldName, FieldState>>;
+  /** Card brand detected from the number, e.g. `visa`, `mastercard`, `mada`. */
+  brand?: string;
 }
 
 export type FrameAction = Extract<NextAction, { type: "frame" }>;
@@ -30,7 +34,8 @@ export type CheckoutEvent =
   | { type: "collected"; data: JsonObject }
   | { type: "rejected"; error: string }
   | { type: "resumed"; data: JsonObject }
-  | { type: "failed"; error: string };
+  | { type: "failed"; error: string }
+  | FieldEvent;
 
 export type CheckoutEffect =
   | { type: "mount"; data: Record<string, string> }
@@ -40,13 +45,15 @@ export type CheckoutEffect =
   | { type: "clear" }
   | { type: "refresh" };
 
+const emptyField: FieldState = { empty: true, valid: false, focused: false };
+
 const finished = new Set(["authorized", "captured", "partially_refunded", "refunded", "voided"]);
 
 /** The checkout's whole behaviour as a pure function: the next state and the effects to run. */
 export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutState, Array<CheckoutEffect>] {
   switch (event.type) {
     case "received":
-      return receive(event.payment);
+      return receive(state, event.payment);
     case "mounted":
       return state.status === "loading" ? [{ ...state, status: "ready" }, []] : [state, []];
     case "pay":
@@ -69,27 +76,62 @@ export function update(state: CheckoutState, event: CheckoutEvent): [CheckoutSta
         : [state, []];
     case "failed":
       return [{ ...state, status: "failed", error: event.error }, [{ type: "clear" }]];
+    case "field":
+      return [
+        {
+          ...state,
+          fields: { ...state.fields, [event.field]: { ...emptyField, ...state.fields[event.field], ...event.change } },
+        },
+        [],
+      ];
+    case "brand":
+      return [{ ...state, brand: event.brand }, []];
   }
 }
 
-function receive(payment: ClientPayment): [CheckoutState, Array<CheckoutEffect>] {
+function receive(state: CheckoutState, payment: ClientPayment): [CheckoutState, Array<CheckoutEffect>] {
   const error = payment.failure?.message ?? payment.failure?.code;
+  const { fields, brand } = state;
   if (finished.has(payment.status)) {
-    return [{ status: "succeeded", payment }, [{ type: "clear" }]];
+    return [{ status: "succeeded", payment, fields, brand }, [{ type: "clear" }]];
   }
   if (payment.status === "failed") {
-    return [{ status: "failed", payment, error }, [{ type: "clear" }]];
+    return [{ status: "failed", payment, error, fields, brand }, [{ type: "clear" }]];
   }
   if (payment.status === "processing" || !payment.action) {
-    return [{ status: "authenticating", payment }, [{ type: "clear" }, { type: "refresh" }]];
+    return [{ status: "authenticating", payment, fields, brand }, [{ type: "clear" }, { type: "refresh" }]];
   }
   if (payment.action.type === "collect_card") {
-    return [{ status: "loading", payment, error }, [{ type: "mount", data: payment.action.data }]];
+    return [{ status: "loading", payment, error, fields: {} }, [{ type: "mount", data: payment.action.data }]];
   }
   return [
-    { status: payment.action.visible ? "challenge" : "authenticating", payment },
+    { status: payment.action.visible ? "challenge" : "authenticating", payment, fields, brand },
     [{ type: "frame", action: payment.action }],
   ];
+}
+
+/** What a payment form usually renders, derived from the state. */
+export interface CheckoutView {
+  /** The fields are mounted, nothing is in flight, and no field reports an error. */
+  canPay: boolean;
+  /** Fields are loading, or the card or the bank is being checked. */
+  busy: boolean;
+  /** The bank's challenge is showing in your frames container. */
+  challenge: boolean;
+  /** The payment succeeded or failed; nothing more will happen. */
+  done: boolean;
+  error?: string;
+}
+
+export function view(state: CheckoutState): CheckoutView {
+  const { status } = state;
+  return {
+    canPay: status === "ready" && Object.values(state.fields).every((field) => !field.error),
+    busy: status === "loading" || status === "submitting" || status === "authenticating",
+    challenge: status === "challenge",
+    done: status === "succeeded" || status === "failed",
+    error: state.error,
+  };
 }
 
 /** Where 3-D Secure frames are rendered. Pass an element, or your own renderer. */
@@ -124,7 +166,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   const frames = "render" in options.frames ? options.frames : elementFrames(options.frames);
   const listeners = new Set<() => void>();
   const stops = new Set<() => void>();
-  let state: CheckoutState = { status: "idle" };
+  let state: CheckoutState = { status: "idle", fields: {} };
 
   function dispatch(event: CheckoutEvent): void {
     const [next, effects] = update(state, event);
@@ -149,7 +191,7 @@ export function createCheckout(options: CheckoutOptions): Checkout {
   function run(effect: CheckoutEffect): void {
     switch (effect.type) {
       case "mount":
-        return attempt(async () => (await options.driver.mount(effect.data), { type: "mounted" }));
+        return attempt(async () => (await options.driver.mount(effect.data, dispatch), { type: "mounted" }));
       case "collect":
         return attempt(
           async () => ({
