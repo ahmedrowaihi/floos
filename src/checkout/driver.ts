@@ -1,6 +1,8 @@
 import type { JsonObject } from "../core/types.ts";
 
-export type FieldName = "number" | "securityCode" | "expiryMonth" | "expiryYear" | "nameOnCard";
+export const fieldNames = ["number", "securityCode", "expiryMonth", "expiryYear", "nameOnCard"] as const;
+
+export type FieldName = (typeof fieldNames)[number];
 
 /** What a gateway's hosted field reports as the shopper types. The card data never leaves its iframe. */
 export interface FieldState {

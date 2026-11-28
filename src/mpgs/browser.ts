@@ -1,3 +1,4 @@
+import { fieldNames } from "../checkout/driver.ts";
 import type { CardDriver, FieldAppearance, FieldEvent, FieldName, FieldState, FieldStyle } from "../checkout/driver.ts";
 import { loadScript } from "../core/script.ts";
 
@@ -16,7 +17,6 @@ export interface MpgsFieldsOptions {
 
 interface MpgsFormResponse {
   status: string;
-  errors?: Record<string, string>;
 }
 
 type FieldCallback = (selector: string) => void;
@@ -37,8 +37,6 @@ declare const PaymentSession: {
   setHoverStyle?(roles: Array<string>, styles: Record<string, string>): void;
   setPlaceholderStyle?(roles: Array<string>, styles: Record<string, string>): void;
 };
-
-const fieldNames = ["number", "securityCode", "expiryMonth", "expiryYear", "nameOnCard"] as const;
 
 /** Card fields hosted by MPGS (`session.js`). Card data never touches your page or server. */
 export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
@@ -76,9 +74,7 @@ export function mpgsFields(options: MpgsFieldsOptions): CardDriver {
       const response = await pending.promise;
       pending = undefined;
       if (response.status !== "ok") {
-        throw Object.assign(new Error(`Card details invalid: ${response.status}`), {
-          fields: response.errors,
-        });
+        throw new Error(`Card details invalid: ${response.status}`);
       }
       return {};
     },
